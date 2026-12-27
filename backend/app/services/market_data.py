@@ -1,12 +1,15 @@
 from __future__ import annotations
 
 import logging
+import re
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 from typing import Any
 
+import httpx
 import pandas as pd
 import yfinance as yf
+from curl_cffi import requests as cffi_requests
 
 from app.models import sanitize_json
 from app.services.cache import get_cache
@@ -15,6 +18,8 @@ from app.services.sec_edgar import search_sec_tickers
 logger = logging.getLogger(__name__)
 
 PEER_TTL = 1800
+TRENDING_CACHE_KEY = "trending_tickers_v1"
+TRENDING_TTL = 600
 
 CURATED_PEERS: dict[str, dict[str, Any]] = {
     "cloud_infra": {
@@ -481,3 +486,190 @@ def fetch_stock_market_data(symbol: str) -> dict[str, Any]:
             "yf_quarters": yf_quarters,
         }
     )
+
+
+def _fmt_volume(val: float | int | None) -> str | None:
+    if val is None or val <= 0:
+        return None
+    v = float(val)
+    if v >= 1e9:
+        return f"{v / 1e9:.1f}B vol"
+    if v >= 1e6:
+        return f"{v / 1e6:.1f}M vol"
+    if v >= 1e3:
+        return f"{v / 1e3:.0f}K vol"
+    return f"{int(v)} vol"
+
+
+def _screen_to_items(screener_id: str, limit: int = 10) -> list[dict[str, Any]]:
+    items: list[dict[str, Any]] = []
+    res = yf.screen(screener_id, count=limit)
+    quotes = res.get("quotes", []) if isinstance(res, dict) else []
+    for q in quotes[:limit]:
+        sym = (q.get("symbol") or "").upper().strip()
+        if not sym:
+            continue
+        price = q.get("regularMarketPrice")
+        chg = q.get("regularMarketChangePercent")
+        vol = q.get("regularMarketVolume")
+        items.append(
+            {
+                "symbol": sym,
+                "name": q.get("shortName") or q.get("longName") or sym,
+                "price": round(float(price), 2) if isinstance(price, (int, float)) else None,
+                "change_pct": round(float(chg), 2) if isinstance(chg, (int, float)) else None,
+                "meta": _fmt_volume(vol) if isinstance(vol, (int, float)) else None,
+            }
+        )
+    return items
+
+
+def fetch_trending_tickers(force_refresh: bool = False) -> dict[str, Any]:
+    cache = get_cache()
+    if not force_refresh:
+        cached = cache.get(TRENDING_CACHE_KEY)
+        if cached:
+            return cached
+
+    yahoo_trending: list[dict[str, Any]] = []
+    try:
+        r = cffi_requests.get(
+            "https://query1.finance.yahoo.com/v1/finance/trending/US?count=20",
+            impersonate="chrome",
+            timeout=10,
+        )
+        if r.status_code == 200:
+            raw_quotes = (((r.json().get("finance") or {}).get("result") or [{}])[0]).get("quotes") or []
+            syms: list[str] = []
+            for q in raw_quotes:
+                s = (q.get("symbol") or "").upper().strip()
+                if s and re.fullmatch(r"[A-Z]{1,5}(?:-[A-Z])?", s) and s not in syms:
+                    syms.append(s)
+                if len(syms) >= 10:
+                    break
+
+            price_map: dict[str, tuple[float | None, float | None]] = {}
+            if syms:
+                try:
+                    df = yf.download(
+                        syms,
+                        period="5d",
+                        progress=False,
+                        auto_adjust=False,
+                        group_by="ticker",
+                    )
+                    if df is not None and not df.empty:
+                        for s in syms:
+                            try:
+                                sub = df[s] if isinstance(df.columns, pd.MultiIndex) and s in df.columns.get_level_values(0) else df
+                                closes = sub["Close"].dropna()
+                                if len(closes) >= 2:
+                                    last = float(closes.iloc[-1])
+                                    prev = float(closes.iloc[-2])
+                                    chg = ((last / prev) - 1.0) * 100.0 if prev > 0 else None
+                                    price_map[s] = (round(last, 2), round(chg, 2) if chg is not None else None)
+                                elif len(closes) == 1:
+                                    price_map[s] = (round(float(closes.iloc[-1]), 2), None)
+                            except Exception:
+                                continue
+                except Exception as exc:
+                    logger.warning("Failed to batch-price Yahoo trending symbols: %s", exc)
+
+            for s in syms:
+                px, chg = price_map.get(s, (None, None))
+                yahoo_trending.append(
+                    {
+                        "symbol": s,
+                        "name": s,
+                        "price": px,
+                        "change_pct": chg,
+                        "meta": None,
+                    }
+                )
+    except Exception as exc:
+        logger.warning("Yahoo trending fetch failed: %s", exc)
+
+    most_actives: list[dict[str, Any]] = []
+    try:
+        most_actives = _screen_to_items("most_actives", limit=10)
+    except Exception as exc:
+        logger.warning("yfinance most_actives screener failed: %s", exc)
+
+    day_gainers: list[dict[str, Any]] = []
+    try:
+        day_gainers = _screen_to_items("day_gainers", limit=10)
+    except Exception as exc:
+        logger.warning("yfinance day_gainers screener failed: %s", exc)
+
+    day_losers: list[dict[str, Any]] = []
+    try:
+        day_losers = _screen_to_items("day_losers", limit=10)
+    except Exception as exc:
+        logger.warning("yfinance day_losers screener failed: %s", exc)
+
+    congress_top: list[dict[str, Any]] = []
+    try:
+        with httpx.Client(timeout=8, follow_redirects=True, headers={"User-Agent": "ExitLens/3.0 (research-app)"}) as client:
+            r_ct = client.get("https://bff.capitoltrades.com/issuers", params={"sortBy": "-countTrades", "pageSize": 14})
+            if r_ct.status_code == 200:
+                for row in r_ct.json().get("data", []):
+                    raw_t = (row.get("issuerTicker") or "").strip().upper()
+                    sym = raw_t.split(":")[0] if raw_t else ""
+                    if not sym or not sym.isascii() or not re.fullmatch(r"[A-Z]{1,5}(?:[.\-][A-Z])?", sym):
+                        continue
+                    st = row.get("stats") or {}
+                    cnt_t = st.get("countTrades")
+                    cnt_p = st.get("countPoliticians")
+                    meta = f"{cnt_t} trades · {cnt_p} members" if (cnt_t and cnt_p) else None
+                    congress_top.append(
+                        {
+                            "symbol": sym,
+                            "name": (row.get("issuerName") or sym).strip(),
+                            "price": None,
+                            "change_pct": None,
+                            "meta": meta,
+                        }
+                    )
+                    if len(congress_top) >= 10:
+                        break
+    except Exception as exc:
+        logger.warning("Capitol Trades top issuers fetch failed: %s", exc)
+
+    reddit_trending: list[dict[str, Any]] = []
+    try:
+        from app.services.politicians import _get_apewisdom_map
+
+        aw = _get_apewisdom_map()
+        ranked = sorted(aw.items(), key=lambda kv: kv[1].get("rank") or 9999)[:10]
+        for sym, info in ranked:
+            rank = info.get("rank")
+            mentions = info.get("mentions")
+            reddit_trending.append(
+                {
+                    "symbol": sym,
+                    "name": sym,
+                    "price": None,
+                    "change_pct": None,
+                    "meta": f"#{rank} · {mentions} mentions" if rank else None,
+                }
+            )
+    except Exception as exc:
+        logger.warning("ApeWisdom reddit_trending fetch failed: %s", exc)
+
+    payload = sanitize_json(
+        {
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+            "categories": {
+                "yahoo_trending": yahoo_trending,
+                "most_actives": most_actives,
+                "day_gainers": day_gainers,
+                "day_losers": day_losers,
+                "congress_top": congress_top,
+                "reddit_trending": reddit_trending,
+            },
+        }
+    )
+
+    if any(payload["categories"].values()):
+        cache.set(TRENDING_CACHE_KEY, payload, ttl_seconds=TRENDING_TTL)
+    return payload

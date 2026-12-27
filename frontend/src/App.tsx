@@ -1,6 +1,16 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, BarChart3, Building2, Compass, HelpCircle, History, Layers, Lock, Sliders } from 'lucide-react';
-import { analyzeStock, fetchAuthMe, fetchPortfolioSymbol, logoutUser } from './api';
+import {
+  addUserWatchlist,
+  analyzeStock,
+  fetchAuthMe,
+  fetchPortfolioSymbol,
+  fetchTrendingTickers,
+  fetchUserWatchlist,
+  logoutUser,
+  removeUserWatchlist,
+  syncUserWatchlist,
+} from './api';
 import { AskExplainerDrawer } from './components/AskExplainerDrawer';
 import { AuthModal } from './components/AuthModal';
 import { BacktestSection } from './components/BacktestSection';
@@ -16,7 +26,7 @@ import { SearchHeader } from './components/SearchHeader';
 import { SellReadinessHero } from './components/SellReadinessHero';
 import { WatchlistCompareModal } from './components/WatchlistCompareModal';
 import { WhatIfLabSection } from './components/WhatIfLabSection';
-import type { AnalysisResponse, AuthUser, DisciplineConfig } from './types';
+import type { AnalysisResponse, AuthUser, DisciplineConfig, TrendingResponse } from './types';
 
 type TabKey = 'overview' | 'business' | 'earnings' | 'macro' | 'whatif' | 'backtest' | 'portfolio';
 
@@ -62,6 +72,8 @@ export function App() {
   const [askOpen, setAskOpen] = useState(false);
   const [askMetricId, setAskMetricId] = useState<string | null>(null);
   const [watchlistOpen, setWatchlistOpen] = useState(false);
+  const [trending, setTrending] = useState<TrendingResponse | null>(null);
+  const [trendingLoading, setTrendingLoading] = useState(false);
   const [watchlist, setWatchlist] = useState<string[]>(() => {
     try {
       const saved = JSON.parse(localStorage.getItem('exitlens_watchlist') || 'null');
@@ -84,13 +96,51 @@ export function App() {
     localStorage.setItem('exitlens_theme', dark ? 'dark' : 'light');
   }, [dark]);
 
+  const persistLocalWatchlist = (syms: string[]) => {
+    setWatchlist(syms);
+    localStorage.setItem('exitlens_watchlist', JSON.stringify(syms));
+  };
+
+  const syncWatchlistForUser = async () => {
+    try {
+      const serverList = await fetchUserWatchlist();
+      if (serverList.length > 0) {
+        persistLocalWatchlist(serverList);
+      } else if (watchlist.length > 0) {
+        const seeded = await syncUserWatchlist(watchlist);
+        persistLocalWatchlist(seeded);
+      }
+    } catch {
+      // keep localStorage copy if offline
+    }
+  };
+
+  const loadTrending = async (refresh = false) => {
+    setTrendingLoading(true);
+    try {
+      setTrending(await fetchTrendingTickers(refresh));
+    } catch {
+      // silent degradation
+    } finally {
+      setTrendingLoading(false);
+    }
+  };
+
   useEffect(() => {
+    loadTrending(false);
     fetchAuthMe().then((u) => {
       setUser(u);
       if (!u && tab === 'portfolio') setTab('overview');
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useEffect(() => {
+    if (user) {
+      syncWatchlistForUser();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user?.id]);
 
   useEffect(() => {
     if (user && symbol) {
@@ -142,15 +192,28 @@ export function App() {
   };
 
   const addWatchlist = (sym: string) => {
-    const next = Array.from(new Set([...watchlist, sym.toUpperCase()]));
-    setWatchlist(next);
-    localStorage.setItem('exitlens_watchlist', JSON.stringify(next));
+    const clean = sym.toUpperCase().trim();
+    if (!clean) return;
+    const next = Array.from(new Set([...watchlist, clean])).slice(0, 30);
+    persistLocalWatchlist(next);
+    if (user) {
+      addUserWatchlist(clean).then((s) => persistLocalWatchlist(s)).catch(() => {});
+    }
   };
 
   const removeWatchlist = (sym: string) => {
-    const next = watchlist.filter((x) => x !== sym);
-    setWatchlist(next);
-    localStorage.setItem('exitlens_watchlist', JSON.stringify(next));
+    const clean = sym.toUpperCase().trim();
+    const next = watchlist.filter((x) => x !== clean);
+    persistLocalWatchlist(next);
+    if (user) {
+      removeUserWatchlist(clean).then((s) => persistLocalWatchlist(s)).catch(() => {});
+    }
+  };
+
+  const toggleWatchlist = (sym: string) => {
+    const clean = sym.toUpperCase().trim();
+    if (watchlist.includes(clean)) removeWatchlist(clean);
+    else addWatchlist(clean);
   };
 
   const tabs = user
@@ -163,13 +226,19 @@ export function App() {
         currentSymbol={symbol}
         loading={loading}
         dark={dark}
+        watchlist={watchlist}
         watchlistCount={watchlist.length}
+        trending={trending}
+        trendingLoading={trendingLoading}
         user={user}
         onToggleDark={() => setDark((d) => !d)}
         onSelectSymbol={(s, ref) => {
           if (tab === 'portfolio') setTab('overview');
           loadTicker(s, ref);
         }}
+        onToggleWatchlist={toggleWatchlist}
+        onRemoveWatchlist={removeWatchlist}
+        onRefreshTrending={() => loadTrending(true)}
         onOpenWatchlist={() => setWatchlistOpen(true)}
         onJumpDiscipline={() => {
           setTab('overview');
@@ -196,7 +265,13 @@ export function App() {
         ) : data ? (
           <div className={`space-y-6 transition-opacity ${loading ? 'opacity-60 pointer-events-none' : 'opacity-100'}`}>
             {tab !== 'portfolio' && (
-              <SellReadinessHero data={data} discipline={currentDiscipline} onAskMetric={openAskForMetric} />
+              <SellReadinessHero
+                data={data}
+                discipline={currentDiscipline}
+                isWatchlisted={watchlist.includes(symbol)}
+                onToggleWatchlist={() => toggleWatchlist(symbol)}
+                onAskMetric={openAskForMetric}
+              />
             )}
 
             <nav className="flex items-center gap-1.5 overflow-x-auto pb-1 border-b border-[var(--border-subtle)]">

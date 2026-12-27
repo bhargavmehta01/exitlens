@@ -1,25 +1,51 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Bookmark, HelpCircle, LogOut, Moon, RefreshCw, Search, Sun, Target, User } from 'lucide-react';
+import {
+  Bookmark,
+  Flame,
+  HelpCircle,
+  Landmark,
+  LogOut,
+  Moon,
+  Plus,
+  RefreshCw,
+  Search,
+  Star,
+  Sun,
+  Target,
+  TrendingDown,
+  TrendingUp,
+  User,
+  X,
+} from 'lucide-react';
 import { searchStocks } from '../api';
-import type { AuthUser, SearchResult } from '../types';
+import type { AuthUser, SearchResult, TrendingCategoryKey, TrendingResponse } from '../types';
 
-const QUICK_TICKERS = [
-  { symbol: 'NET', label: 'Cloudflare' },
-  { symbol: 'NVDA', label: 'Nvidia' },
-  { symbol: 'AAPL', label: 'Apple' },
-  { symbol: 'MSFT', label: 'Microsoft' },
-  { symbol: 'CRWD', label: 'CrowdStrike' },
-  { symbol: 'JPM', label: 'JPMorgan' },
+type StripTab = 'watchlist' | TrendingCategoryKey;
+
+const STRIP_TABS: { key: StripTab; label: string; icon?: React.ReactNode }[] = [
+  { key: 'watchlist', label: 'Watchlist', icon: <Star className="w-3 h-3" /> },
+  { key: 'yahoo_trending', label: 'Yahoo Trending', icon: <Flame className="w-3 h-3 text-orange-500" /> },
+  { key: 'most_actives', label: 'Most Active' },
+  { key: 'day_gainers', label: 'Gainers', icon: <TrendingUp className="w-3 h-3 text-emerald-500" /> },
+  { key: 'day_losers', label: 'Losers', icon: <TrendingDown className="w-3 h-3 text-rose-500" /> },
+  { key: 'congress_top', label: 'Congress', icon: <Landmark className="w-3 h-3 text-[var(--accent-gold)]" /> },
+  { key: 'reddit_trending', label: 'Reddit' },
 ];
 
 interface SearchHeaderProps {
   currentSymbol: string;
   loading: boolean;
   dark: boolean;
+  watchlist: string[];
   watchlistCount: number;
+  trending: TrendingResponse | null;
+  trendingLoading: boolean;
   user: AuthUser | null;
   onToggleDark: () => void;
   onSelectSymbol: (sym: string, refresh?: boolean) => void;
+  onToggleWatchlist: (sym: string) => void;
+  onRemoveWatchlist: (sym: string) => void;
+  onRefreshTrending: () => void;
   onOpenWatchlist: () => void;
   onJumpDiscipline: () => void;
   onOpenGuide: () => void;
@@ -31,10 +57,16 @@ export const SearchHeader: React.FC<SearchHeaderProps> = ({
   currentSymbol,
   loading,
   dark,
+  watchlist,
   watchlistCount,
+  trending,
+  trendingLoading,
   user,
   onToggleDark,
   onSelectSymbol,
+  onToggleWatchlist,
+  onRemoveWatchlist,
+  onRefreshTrending,
   onOpenWatchlist,
   onJumpDiscipline,
   onOpenGuide,
@@ -45,6 +77,7 @@ export const SearchHeader: React.FC<SearchHeaderProps> = ({
   const [results, setResults] = useState<SearchResult[]>([]);
   const [open, setOpen] = useState(false);
   const [searching, setSearching] = useState(false);
+  const [stripTab, setStripTab] = useState<StripTab>('watchlist');
   const boxRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -89,6 +122,9 @@ export const SearchHeader: React.FC<SearchHeaderProps> = ({
     else pick(cleaned.toUpperCase());
   };
 
+  const activeTrendingItems =
+    stripTab !== 'watchlist' && trending?.categories ? trending.categories[stripTab] || [] : [];
+
   return (
     <header className="sticky top-0 z-30 backdrop-blur-md bg-[var(--bg-canvas)]/92 border-b border-[var(--border-subtle)]">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 py-3 flex flex-col gap-2.5">
@@ -110,7 +146,7 @@ export const SearchHeader: React.FC<SearchHeaderProps> = ({
             <div className="leading-tight">
               <div className="font-serif-display text-2xl tracking-tight text-[var(--ink-primary)]">ExitLens</div>
               <div className="text-[10px] uppercase tracking-[0.14em] text-[var(--ink-muted)] -mt-0.5">
-                v2 · Entry, Exit &amp; Backtest
+                v3 · Entry, Exit &amp; Backtest
               </div>
             </div>
           </a>
@@ -209,25 +245,174 @@ export const SearchHeader: React.FC<SearchHeaderProps> = ({
           </div>
         </div>
 
-        <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
-          <span className="text-[11px] text-[var(--ink-muted)] mr-1 shrink-0">Quick load:</span>
-          {QUICK_TICKERS.map((qt) => {
-            const active = currentSymbol === qt.symbol;
-            return (
+        {/* Saved Watchlist & Live Trending Strip */}
+        <div className="flex flex-col gap-1.5">
+          <div className="flex items-center gap-1 overflow-x-auto pb-0.5">
+            {STRIP_TABS.map((t) => {
+              const active = stripTab === t.key;
+              return (
+                <button
+                  key={t.key}
+                  type="button"
+                  onClick={() => setStripTab(t.key)}
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] whitespace-nowrap transition cursor-pointer ${
+                    active
+                      ? 'bg-[var(--accent-gold-soft)] text-[var(--ink-primary)] font-semibold border border-[var(--accent-gold)]/40'
+                      : 'text-[var(--ink-muted)] hover:text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)]/70 border border-transparent'
+                  }`}
+                >
+                  {t.icon}
+                  {t.label}
+                  {t.key === 'watchlist' && (
+                    <span className="font-mono-num text-[10px] opacity-80">({watchlist.length})</span>
+                  )}
+                </button>
+              );
+            })}
+            {stripTab !== 'watchlist' && (
               <button
-                key={qt.symbol}
-                onClick={() => onSelectSymbol(qt.symbol)}
-                className={`px-2.5 py-1 rounded-full text-xs whitespace-nowrap transition cursor-pointer border ${
-                  active
-                    ? 'bg-slate-900 text-amber-100 border-slate-900 dark:bg-amber-300/20 dark:text-amber-200 dark:border-amber-300/40 font-medium'
-                    : 'bg-[var(--bg-card)] text-[var(--ink-muted)] border-[var(--border-subtle)] hover:text-[var(--ink-primary)]'
-                }`}
+                type="button"
+                onClick={onRefreshTrending}
+                disabled={trendingLoading}
+                className="ml-auto p-1 rounded-md text-[var(--ink-muted)] hover:text-[var(--ink-primary)] disabled:opacity-40 cursor-pointer shrink-0"
+                title="Refresh live trending tickers"
               >
-                <span className="font-mono-num">{qt.symbol}</span>
-                <span className="opacity-70 ml-1 hidden sm:inline">· {qt.label}</span>
+                <RefreshCw className={`w-3 h-3 ${trendingLoading ? 'animate-spin' : ''}`} />
               </button>
-            );
-          })}
+            )}
+            {stripTab === 'watchlist' && (
+              <span className="ml-auto text-[10px] text-[var(--ink-muted)] whitespace-nowrap hidden sm:inline">
+                {user ? 'Synced to account' : 'Saved in browser'}
+              </span>
+            )}
+          </div>
+
+          <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+            {stripTab === 'watchlist' ? (
+              <>
+                {!watchlist.includes(currentSymbol) && (
+                  <button
+                    type="button"
+                    onClick={() => onToggleWatchlist(currentSymbol)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold whitespace-nowrap bg-[var(--accent-gold-soft)] text-[var(--ink-primary)] border border-[var(--accent-gold)]/50 hover:border-[var(--accent-gold)] transition cursor-pointer shrink-0"
+                  >
+                    <Plus className="w-3 h-3" />
+                    Save {currentSymbol}
+                  </button>
+                )}
+                {watchlist.length === 0 ? (
+                  <span className="text-[11px] text-[var(--ink-muted)] py-1">
+                    No saved tickers yet — click Save {currentSymbol} or star any stock from Trending.
+                  </span>
+                ) : (
+                  watchlist.map((sym) => {
+                    const active = currentSymbol === sym;
+                    return (
+                      <div
+                        key={sym}
+                        className={`inline-flex items-center rounded-full text-xs whitespace-nowrap transition border shrink-0 ${
+                          active
+                            ? 'bg-slate-900 text-amber-100 border-slate-900 dark:bg-amber-300/20 dark:text-amber-200 dark:border-amber-300/40 font-medium'
+                            : 'bg-[var(--bg-card)] text-[var(--ink-muted)] border-[var(--border-subtle)] hover:text-[var(--ink-primary)]'
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => onSelectSymbol(sym)}
+                          className="pl-2.5 pr-1 py-1 font-mono-num cursor-pointer"
+                        >
+                          {sym}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onRemoveWatchlist(sym);
+                          }}
+                          title={`Remove ${sym} from watchlist`}
+                          aria-label={`Remove ${sym} from watchlist`}
+                          className="pr-2 pl-0.5 py-1 opacity-55 hover:opacity-100 cursor-pointer"
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      </div>
+                    );
+                  })
+                )}
+              </>
+            ) : trendingLoading && activeTrendingItems.length === 0 ? (
+              <span className="text-[11px] text-[var(--ink-muted)] py-1">Loading live market movers…</span>
+            ) : activeTrendingItems.length === 0 ? (
+              <span className="text-[11px] text-[var(--ink-muted)] py-1">Feed temporarily unavailable — click refresh to retry.</span>
+            ) : (
+              activeTrendingItems.map((item) => {
+                const active = currentSymbol === item.symbol;
+                const saved = watchlist.includes(item.symbol);
+                const tip = [
+                  item.name && item.name !== item.symbol ? item.name : null,
+                  item.price !== null && item.price !== undefined ? `$${item.price.toFixed(2)}` : null,
+                  item.meta || null,
+                ]
+                  .filter(Boolean)
+                  .join(' · ');
+                return (
+                  <div
+                    key={item.symbol}
+                    title={tip || item.symbol}
+                    className={`inline-flex items-center rounded-full text-xs whitespace-nowrap transition border shrink-0 ${
+                      active
+                        ? 'bg-slate-900 text-amber-100 border-slate-900 dark:bg-amber-300/20 dark:text-amber-200 dark:border-amber-300/40 font-medium'
+                        : 'bg-[var(--bg-card)] text-[var(--ink-primary)] border-[var(--border-subtle)] hover:border-[var(--accent-gold)]/50'
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onToggleWatchlist(item.symbol);
+                      }}
+                      title={saved ? `Remove ${item.symbol} from watchlist` : `Save ${item.symbol} to watchlist`}
+                      aria-label={saved ? `Unstar ${item.symbol}` : `Star ${item.symbol}`}
+                      className="pl-2 pr-0.5 py-1 cursor-pointer"
+                    >
+                      <Star
+                        className={`w-3 h-3 ${
+                          saved ? 'fill-amber-400 text-amber-400' : 'text-[var(--ink-muted)] opacity-60 hover:opacity-100'
+                        }`}
+                      />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onSelectSymbol(item.symbol)}
+                      className="pl-1 pr-2.5 py-1 inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <span className="font-mono-num font-medium">{item.symbol}</span>
+                      {item.change_pct !== null && item.change_pct !== undefined ? (
+                        <span
+                          className={`font-mono-num text-[10px] font-semibold ${
+                            item.change_pct >= 0
+                              ? active
+                                ? 'text-emerald-300'
+                                : 'text-emerald-600 dark:text-emerald-400'
+                              : active
+                                ? 'text-rose-300'
+                                : 'text-rose-600 dark:text-rose-400'
+                          }`}
+                        >
+                          {item.change_pct >= 0 ? '+' : ''}
+                          {item.change_pct.toFixed(1)}%
+                        </span>
+                      ) : item.meta ? (
+                        <span className="font-mono-num text-[10px] text-[var(--ink-muted)] max-w-[92px] truncate">
+                          {item.meta.split(' · ')[0]}
+                        </span>
+                      ) : null}
+                    </button>
+                  </div>
+                );
+              })
+            )}
+          </div>
         </div>
       </div>
     </header>

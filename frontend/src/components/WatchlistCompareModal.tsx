@@ -26,6 +26,20 @@ export const WatchlistCompareModal: React.FC<Props> = ({
   const [selected, setSelected] = useState<string[]>([]);
   const [rows, setRows] = useState<CompareItem[]>([]);
   const [loading, setLoading] = useState(false);
+  const [newTicker, setNewTicker] = useState('');
+
+  const handleQuickAdd = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned = newTicker.trim().toUpperCase().replace(/[^A-Z0-9.\-]/g, '');
+    if (!cleaned) return;
+    onAdd(cleaned);
+    setNewTicker('');
+    if (selected.length < 3 && !selected.includes(cleaned)) {
+      const next = [...selected, cleaned];
+      setSelected(next);
+      runCompare(next);
+    }
+  };
 
   useEffect(() => {
     if (open && watchlist.length >= 1) {
@@ -75,6 +89,23 @@ export const WatchlistCompareModal: React.FC<Props> = ({
 
         {/* Watchlist pills */}
         <div className="flex items-center gap-2 flex-wrap">
+          <form onSubmit={handleQuickAdd} className="inline-flex items-center gap-1">
+            <input
+              type="text"
+              value={newTicker}
+              onChange={(e) => setNewTicker(e.target.value)}
+              placeholder="+ Add ticker (e.g. NVDA)"
+              maxLength={10}
+              className="w-40 px-2.5 py-1 rounded-full text-xs bg-[var(--bg-subtle)] border border-[var(--border-subtle)] text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)] focus:outline-none focus:ring-1 focus:ring-[var(--accent-gold)]/50 font-mono-num uppercase"
+            />
+            <button
+              type="submit"
+              className="p-1 rounded-full bg-[var(--accent-gold-soft)] border border-[var(--accent-gold)]/40 text-[var(--ink-primary)] cursor-pointer"
+              title="Add ticker to watchlist"
+            >
+              <Plus className="w-3.5 h-3.5" />
+            </button>
+          </form>
           {!watchlist.includes(currentSymbol) && (
             <button
               onClick={() => onAdd(currentSymbol)}

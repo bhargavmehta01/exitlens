@@ -1,4 +1,4 @@
-import type { AnalysisResponse, AuthUser, CompareItem, PortfolioDashboard, RecentCongressResponse, SchwabStatus, SearchResult } from './types';
+import type { AnalysisResponse, AuthUser, CompareItem, PortfolioDashboard, RecentCongressResponse, SchwabStatus, SearchResult, TrendingResponse } from './types';
 
 export async function searchStocks(query: string): Promise<SearchResult[]> {
   const q = query.trim();
@@ -36,6 +36,54 @@ export async function fetchRecentCongressTrades(limit = 25, refresh = false): Pr
   const res = await fetch(`/api/politicians/recent?limit=${limit}&refresh=${refresh ? 'true' : 'false'}`);
   if (!res.ok) throw new Error('Failed to load recent Congress trades');
   return res.json();
+}
+
+export async function fetchTrendingTickers(refresh = false): Promise<TrendingResponse> {
+  const res = await fetch(`/api/trending?refresh=${refresh ? 1 : 0}`);
+  if (!res.ok) throw new Error('Failed to load trending tickers');
+  return res.json();
+}
+
+// --- Saved Per-User Watchlist ---
+export async function fetchUserWatchlist(): Promise<string[]> {
+  const res = await fetch('/api/watchlist', { credentials: 'include' });
+  if (!res.ok) throw new Error('Failed to load saved watchlist');
+  const d = await res.json();
+  return Array.isArray(d.symbols) ? d.symbols : [];
+}
+
+export async function addUserWatchlist(symbol: string): Promise<string[]> {
+  const res = await fetch('/api/watchlist', {
+    method: 'POST',
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ symbol }),
+  });
+  const d = await res.json();
+  if (!res.ok) throw new Error(d.detail || 'Failed to save ticker');
+  return Array.isArray(d.symbols) ? d.symbols : [];
+}
+
+export async function removeUserWatchlist(symbol: string): Promise<string[]> {
+  const res = await fetch(`/api/watchlist/${encodeURIComponent(symbol)}`, {
+    method: 'DELETE',
+    credentials: 'include',
+  });
+  if (!res.ok) throw new Error('Failed to remove ticker');
+  const d = await res.json();
+  return Array.isArray(d.symbols) ? d.symbols : [];
+}
+
+export async function syncUserWatchlist(symbols: string[]): Promise<string[]> {
+  const res = await fetch('/api/watchlist', {
+    method: 'PUT',
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ symbols }),
+  });
+  if (!res.ok) throw new Error('Failed to sync watchlist');
+  const d = await res.json();
+  return Array.isArray(d.symbols) ? d.symbols : [];
 }
 
 // --- Private Auth ---

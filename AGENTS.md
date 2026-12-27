@@ -42,10 +42,11 @@ frontend/
 
 ### API Surface (`backend/app/main.py`)
 
-- **Public**: `GET /api/health`, `GET /api/search`, `GET /api/macro`, `GET /api/analyze/{ticker}`, `GET /api/compare`, `GET /api/politicians/recent`
+- **Public**: `GET /api/health`, `GET /api/search`, `GET /api/macro`, `GET /api/analyze/{ticker}`, `GET /api/compare`, `GET /api/politicians/recent`, `GET /api/trending`
 - **Auth**: `GET /api/auth/me`, `POST /api/auth/register`, `POST /api/auth/login`, `POST /api/auth/logout`
 - **Private (require session cookie)**:
   - `/api/portfolio`, `/api/portfolio/position/{symbol}`, `/api/portfolio/import-csv`, `/api/portfolio/accounts`, `/api/portfolio/accounts/{account_id}`, `/api/portfolio/positions`, `/api/portfolio/positions/{position_id}`
+  - `/api/watchlist`, `/api/watchlist/{symbol}` (`GET`/`POST`/`PUT`/`DELETE`, per-user saved watchlist)
   - `/api/schwab/status`, `/api/schwab/connect/start`, `/api/schwab/callback`, `/api/schwab/sync/{conn_id}`, `/api/schwab/connections/{conn_id}`
 
 ## 2. Local Development, Testing & Build
@@ -86,7 +87,7 @@ Verify `GET /api/health` returns `{"status":"ok",...}` and `HEAD /` returns `200
 ## 3. Data Sources & Critical Pitfalls
 
 - **Do not use FRED (`fred.stlouisfed.org`)** — requests time out in restricted/cloud environments. Use NYFed EFFR (`_fetch_nyfed_effr`) and BLS Public API v1 (`_fetch_bls_series`, cached 12h to stay well below the 25 req/day unauthenticated cap).
-- **Do not call Yahoo `quoteSummary` with raw `urllib`/`httpx`** — it returns HTTP `429`. Always go through `yfinance` (`market_data.py`, `macro.py`).
+- **Do not call Yahoo `quoteSummary` with raw `urllib`/`httpx`** — it returns HTTP `429`. Always go through `yfinance` (`market_data.py`, `macro.py`), including `yf.screen()` for screeners, or `curl_cffi` with `impersonate="chrome"` for Yahoo's trending endpoint (`fetch_trending_tickers`).
 - **Do not call Reddit directly from the backend (`reddit.com/*.json` or `*.rss`)** — server-side requests return HTTP `403`/`429`. Use ApeWisdom (`apewisdom.io`, cached 1h) for live Reddit ticker buzz, Google News RSS (`news.google.com/rss/search`) for lawmaker headlines, and pre-filtered 1-click community links (`politicians.py`).
 - **Capitol Trades BFF**: Resolve tickers via `GET /issuers?search={SYM}&pageSize=20` with exact `issuerTicker` match before querying `GET /trades?issuer={id}&pageSize=100&sortBy=-txDate` (the bare `ticker=` query param is ignored).
 - **SEC EDGAR requires a contact-bearing `User-Agent`** — configure via `SEC_USER_AGENT` (e.g., `ExitLens/1.0 (you@example.com)`).
@@ -103,7 +104,7 @@ Verify `GET /api/health` returns `{"status":"ok",...}` and `HEAD /` returns `200
   - Lag macro observations by 1 month (`_latest_macro_before`).
   - Measure forward returns from the **next session's close** to prevent look-ahead bias.
 - **Root-anchor `.gitignore` and `rsync` excludes**: Always use `/data/` (with a leading slash), never bare `data/`, or `frontend/src/data/glossary.ts` will be silently ignored/excluded and break frontend builds.
-- **Cache keys**: When changing the response schema or computation logic for cached objects, bump the version suffix (e.g., `MACRO_CACHE_KEY = "macro_bundle_v2"`, `sec_data_v3_*`, `analysis_v5_*`, `peer_metric_v2_*`, `politicians_v1_*`).
+- **Cache keys**: When changing the response schema or computation logic for cached objects, bump the version suffix (e.g., `MACRO_CACHE_KEY = "macro_bundle_v2"`, `sec_data_v3_*`, `analysis_v5_*`, `peer_metric_v2_*`, `politicians_v1_*`, `trending_tickers_v1`).
 - **HTTP methods on SPA fallback**: Keep `@app.api_route("/{full_path:path}", methods=["GET", "HEAD"])` so health/uptime probes using `HEAD /` succeed.
 
 ## 4. Quantitative & UX Conventions
@@ -116,7 +117,7 @@ Verify `GET /api/health` returns `{"status":"ok",...}` and `HEAD /` returns `200
 
 ## 5. Security & Multi-User Isolation
 
-- **Auth enforcement**: Every `/api/portfolio/*` and `/api/schwab/*` endpoint (except the OAuth `/api/schwab/callback`, which validates a single-use server-stored state via `consume_oauth_state`) must depend on `Depends(require_user)`.
+- **Auth enforcement**: Every `/api/portfolio/*`, `/api/watchlist*`, and `/api/schwab/*` endpoint (except the OAuth `/api/schwab/callback`, which validates a single-use server-stored state via `consume_oauth_state`) must depend on `Depends(require_user)`.
 - **Tenant isolation**: Scope every read, update, sync, and delete SQL query in `portfolio.py` and `schwab.py` by `user_id`. Never leak one user's holdings, accounts, or brokerage connections to another user or anonymous requests.
 - **Secret handling**:
   - Passwords use PBKDF2-SHA256; session tokens are hashed at rest; cookies are `HttpOnly` (`exitlens_session`).

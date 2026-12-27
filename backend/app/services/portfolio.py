@@ -54,6 +54,14 @@ def init_portfolio_db() -> None:
                     FOREIGN KEY(account_id) REFERENCES portfolio_accounts(id) ON DELETE CASCADE,
                     FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
                 );
+                CREATE TABLE IF NOT EXISTS user_watchlist (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_id INTEGER NOT NULL,
+                    symbol TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    UNIQUE(user_id, symbol),
+                    FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
+                );
                 """
             )
             conn.commit()
@@ -639,3 +647,92 @@ def get_portfolio_dashboard(user_id: int, analyze_fn: Any) -> dict[str, Any]:
             "optimizer": optimizer,
         }
     )
+
+
+_WATCHLIST_SYMBOL_RE = re.compile(r"^[A-Z0-9.\-]{1,12}$")
+_MAX_WATCHLIST_SIZE = 30
+
+
+def _clean_watchlist_symbol(symbol: str) -> str:
+    sym = (symbol or "").upper().strip()
+    if not _WATCHLIST_SYMBOL_RE.fullmatch(sym):
+        raise ValueError(f"Invalid ticker symbol: {symbol}")
+    return sym
+
+
+def get_user_watchlist(user_id: int) -> list[str]:
+    with _pf_lock:
+        with get_conn() as conn:
+            rows = conn.execute(
+                "SELECT symbol FROM user_watchlist WHERE user_id = ? ORDER BY id ASC",
+                (user_id,),
+            ).fetchall()
+            return [str(r["symbol"]) for r in rows]
+
+
+def add_watchlist_symbol(user_id: int, symbol: str) -> list[str]:
+    sym = _clean_watchlist_symbol(symbol)
+    now_iso = datetime.now(timezone.utc).isoformat()
+    with _pf_lock:
+        with get_conn() as conn:
+            existing = conn.execute(
+                "SELECT COUNT(*) AS cnt FROM user_watchlist WHERE user_id = ?",
+                (user_id,),
+            ).fetchone()["cnt"]
+            already = conn.execute(
+                "SELECT 1 FROM user_watchlist WHERE user_id = ? AND symbol = ?",
+                (user_id, sym),
+            ).fetchone()
+            if not already and existing >= _MAX_WATCHLIST_SIZE:
+                raise ValueError(f"Watchlist limit reached ({_MAX_WATCHLIST_SIZE} symbols).")
+            conn.execute(
+                "INSERT OR IGNORE INTO user_watchlist (user_id, symbol, created_at) VALUES (?, ?, ?)",
+                (user_id, sym, now_iso),
+            )
+            conn.commit()
+            rows = conn.execute(
+                "SELECT symbol FROM user_watchlist WHERE user_id = ? ORDER BY id ASC",
+                (user_id,),
+            ).fetchall()
+            return [str(r["symbol"]) for r in rows]
+
+
+def remove_watchlist_symbol(user_id: int, symbol: str) -> list[str]:
+    sym = (symbol or "").upper().strip()
+    with _pf_lock:
+        with get_conn() as conn:
+            conn.execute(
+                "DELETE FROM user_watchlist WHERE user_id = ? AND symbol = ?",
+                (user_id, sym),
+            )
+            conn.commit()
+            rows = conn.execute(
+                "SELECT symbol FROM user_watchlist WHERE user_id = ? ORDER BY id ASC",
+                (user_id,),
+            ).fetchall()
+            return [str(r["symbol"]) for r in rows]
+
+
+def replace_user_watchlist(user_id: int, symbols: list[str]) -> list[str]:
+    seen: set[str] = set()
+    cleaned: list[str] = []
+    for raw in symbols:
+        try:
+            sym = _clean_watchlist_symbol(raw)
+        except ValueError:
+            continue
+        if sym not in seen:
+            seen.add(sym)
+            cleaned.append(sym)
+        if len(cleaned) >= _MAX_WATCHLIST_SIZE:
+            break
+    now_iso = datetime.now(timezone.utc).isoformat()
+    with _pf_lock:
+        with get_conn() as conn:
+            conn.execute("DELETE FROM user_watchlist WHERE user_id = ?", (user_id,))
+            conn.executemany(
+                "INSERT OR IGNORE INTO user_watchlist (user_id, symbol, created_at) VALUES (?, ?, ?)",
+                [(user_id, sym, now_iso) for sym in cleaned],
+            )
+            conn.commit()
+            return cleaned

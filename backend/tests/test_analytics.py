@@ -15,7 +15,7 @@ from app.main import app
 from app.models import sanitize_json
 from app.services.analytics import analyze_ticker
 from app.services.auth import decrypt_secret, encrypt_secret, init_auth_db
-from app.services.market_data import search_tickers
+from app.services.market_data import fetch_trending_tickers, search_tickers
 from app.services.politicians import fetch_politician_trades, fetch_recent_congress_trades
 from app.services.portfolio import init_portfolio_db
 from app.services.schwab import init_schwab_db
@@ -125,6 +125,18 @@ def test_politician_trades_and_community_radar():
     assert len(recent["trades"]) > 0
 
 
+def test_trending_tickers():
+    tr = fetch_trending_tickers(force_refresh=True)
+    _assert_no_nan_inf(tr)
+    json.dumps(tr, allow_nan=False)
+    cats = tr["categories"]
+    counts = {k: len(v) for k, v in cats.items()}
+    print("Trending counts:", counts)
+    for key in ("yahoo_trending", "most_actives", "day_gainers", "day_losers", "congress_top", "reddit_trending"):
+        assert key in cats
+        assert len(cats[key]) > 0, f"Expected non-empty trending category: {key}"
+
+
 def test_auth_isolation_and_3_account_schwab_csv():
     with tempfile.TemporaryDirectory() as tmpdir:
         old_dir = os.environ.get("EXITLENS_DATA_DIR")
@@ -141,6 +153,7 @@ def test_auth_isolation_and_3_account_schwab_csv():
             # Anonymous must get 401 on private routes
             assert anon.get("/api/portfolio").status_code == 401
             assert anon.get("/api/schwab/status").status_code == 401
+            assert anon.get("/api/watchlist").status_code == 401
 
             # User A (owner) registers & uploads 3-account Schwab "All Accounts" Positions CSV
             user_a = TestClient(app)
@@ -191,7 +204,13 @@ Wife Individual ...9012
             pos_net = user_a.get("/api/portfolio/position/NET").json()
             assert pos_net["held"] is True and pos_net["shares"] == 35.0
 
-            # User B (friend) registers — MUST see ZERO of User A's accounts or positions!
+            # User A saved watchlist CRUD
+            assert user_a.post("/api/watchlist", json={"symbol": "NVDA"}).json()["symbols"] == ["NVDA"]
+            assert user_a.post("/api/watchlist", json={"symbol": "META"}).json()["symbols"] == ["NVDA", "META"]
+            assert user_a.get("/api/watchlist").json()["symbols"] == ["NVDA", "META"]
+            assert user_a.delete("/api/watchlist/META").json()["symbols"] == ["NVDA"]
+
+            # User B (friend) registers — MUST see ZERO of User A's accounts, positions, or watchlist!
             user_b = TestClient(app)
             r_reg_b = user_b.post("/api/auth/register", json={"email": "friend@example.com", "password": "strongpassword2", "display_name": "Friend"})
             assert r_reg_b.status_code == 200
@@ -199,6 +218,7 @@ Wife Individual ...9012
             assert len(pf_b["accounts"]) == 0
             assert len(pf_b["holdings"]) == 0
             assert user_b.get("/api/portfolio/position/NET").json()["held"] is False
+            assert user_b.get("/api/watchlist").json()["symbols"] == []
         finally:
             if old_dir is None:
                 os.environ.pop("EXITLENS_DATA_DIR", None)

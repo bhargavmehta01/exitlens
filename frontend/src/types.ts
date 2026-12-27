@@ -782,3 +782,24 @@ export interface RecentCongressResponse {
   updated_at: string;
   trades: PoliticianTrade[];
 }
+
+export type TrendingCategoryKey =
+  | 'yahoo_trending'
+  | 'most_actives'
+  | 'day_gainers'
+  | 'day_losers'
+  | 'congress_top'
+  | 'reddit_trending';
+
+export interface TrendingItem {
+  symbol: string;
+  name?: string | null;
+  price?: number | null;
+  change_pct?: number | null;
+  meta?: string | null;
+}
+
+export interface TrendingResponse {
+  updated_at: string;
+  categories: Record<TrendingCategoryKey, TrendingItem[]>;
+}

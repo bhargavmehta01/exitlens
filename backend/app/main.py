@@ -27,16 +27,20 @@ from app.services.auth import (
 )
 from app.services.cache import get_cache
 from app.services.macro import MACRO_CACHE_KEY, get_macro_bundle
-from app.services.market_data import search_tickers
+from app.services.market_data import fetch_trending_tickers, search_tickers
 from app.services.politicians import fetch_recent_congress_trades
 from app.services.portfolio import (
+    add_watchlist_symbol,
     create_manual_account,
     delete_account,
     delete_position,
     get_portfolio_dashboard,
     get_user_symbol_position,
+    get_user_watchlist,
     import_schwab_csv,
     init_portfolio_db,
+    remove_watchlist_symbol,
+    replace_user_watchlist,
     upsert_manual_position,
 )
 from app.services.schwab import (
@@ -118,6 +122,14 @@ class SchwabStartBody(BaseModel):
     owner_label: str = "Mine"
 
 
+class WatchlistAddBody(BaseModel):
+    symbol: str
+
+
+class WatchlistSyncBody(BaseModel):
+    symbols: list[str]
+
+
 # --- Public Research Endpoints ---
 
 @app.get("/api/health")
@@ -143,6 +155,11 @@ def macro(refresh: int = Query(0, ge=0, le=1)):
 @app.get("/api/politicians/recent")
 def recent_politicians(limit: int = Query(25, ge=1, le=60), refresh: bool = Query(False)):
     return sanitize_json(fetch_recent_congress_trades(limit=limit, force_refresh=refresh))
+
+
+@app.get("/api/trending")
+def trending(refresh: int = Query(0, ge=0, le=1)):
+    return fetch_trending_tickers(force_refresh=bool(refresh))
 
 
 @app.get("/api/analyze/{ticker}")
@@ -304,6 +321,31 @@ def portfolio_upsert_position(body: ManualPositionBody, user: dict = Depends(req
 def portfolio_delete_position(position_id: int, user: dict = Depends(require_user)):
     delete_position(user["id"], position_id)
     return {"ok": True}
+
+
+# --- Private Saved Watchlist Endpoints (Strictly Per-User Isolated) ---
+
+@app.get("/api/watchlist")
+def watchlist_get(user: dict = Depends(require_user)):
+    return {"symbols": get_user_watchlist(user["id"])}
+
+
+@app.post("/api/watchlist")
+def watchlist_add(body: WatchlistAddBody, user: dict = Depends(require_user)):
+    try:
+        return {"symbols": add_watchlist_symbol(user["id"], body.symbol)}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.put("/api/watchlist")
+def watchlist_replace(body: WatchlistSyncBody, user: dict = Depends(require_user)):
+    return {"symbols": replace_user_watchlist(user["id"], body.symbols)}
+
+
+@app.delete("/api/watchlist/{symbol}")
+def watchlist_delete(symbol: str, user: dict = Depends(require_user)):
+    return {"symbols": remove_watchlist_symbol(user["id"], symbol)}
 
 
 # --- Official Charles Schwab OAuth2 Endpoints ---

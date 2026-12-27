@@ -1,5 +1,5 @@
 import React from 'react';
-import { AlertTriangle, Calendar, ExternalLink, TrendingDown, TrendingUp } from 'lucide-react';
+import { AlertTriangle, Calendar, ExternalLink, Star, TrendingDown, TrendingUp } from 'lucide-react';
 import type { AnalysisResponse, DisciplineConfig } from '../types';
 import { clsTone, fmtMoney, fmtPct, fmtPrice } from '../utils/format';
 import { InfoTip } from './InfoTip';
@@ -7,6 +7,8 @@ import { InfoTip } from './InfoTip';
 interface Props {
   data: AnalysisResponse;
   discipline?: DisciplineConfig;
+  isWatchlisted?: boolean;
+  onToggleWatchlist?: () => void;
   onAskMetric?: (id: string) => void;
 }
 
@@ -17,7 +19,7 @@ const TIER_STYLES = {
   emerald: { ring: '#059669', badge: 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 border-emerald-500/30' },
 };
 
-export const SellReadinessHero: React.FC<Props> = ({ data, discipline, onAskMetric }) => {
+export const SellReadinessHero: React.FC<Props> = ({ data, discipline, isWatchlisted, onToggleWatchlist, onAskMetric }) => {
   const { company, quote, sell_readiness: sr, buy_readiness: br, earnings_playbook, technicals, high_52w_synthesis: h52 } = data;
   const style = TIER_STYLES[sr.color] || TIER_STYLES.slate;
   const nxt = earnings_playbook.next_earnings;
@@ -39,6 +41,21 @@ export const SellReadinessHero: React.FC<Props> = ({ data, discipline, onAskMetr
                 <span className="font-mono-num text-xs font-semibold px-2.5 py-0.5 rounded-md bg-[var(--accent-gold-soft)] text-[var(--ink-primary)] border border-[var(--accent-gold)]/30">
                   {company.symbol}
                 </span>
+                {onToggleWatchlist && (
+                  <button
+                    type="button"
+                    onClick={onToggleWatchlist}
+                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium border transition cursor-pointer ${
+                      isWatchlisted
+                        ? 'bg-amber-400/15 border-amber-400/45 text-amber-800 dark:text-amber-200'
+                        : 'bg-[var(--bg-subtle)] border-[var(--border-subtle)] text-[var(--ink-muted)] hover:text-[var(--ink-primary)] hover:border-[var(--accent-gold)]/45'
+                    }`}
+                    title={isWatchlisted ? `Remove ${company.symbol} from saved watchlist` : `Save ${company.symbol} to watchlist`}
+                  >
+                    <Star className={`w-3 h-3 ${isWatchlisted ? 'fill-amber-400 text-amber-400' : ''}`} />
+                    {isWatchlisted ? 'Watchlisted' : 'Save to Watchlist'}
+                  </button>
+                )}
                 <span className="text-xs text-[var(--ink-muted)]">
                   {company.exchange || 'US'} · {company.sector || 'Equity'}
                   {company.industry ? ` · ${company.industry}` : ''}
