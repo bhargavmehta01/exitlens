@@ -13,7 +13,20 @@ import {
 import type { PortfolioDashboard, SchwabStatus } from '../types';
 import { EChartBox } from './EChartBox';
 import { InfoTip } from './InfoTip';
+import { FilterPills, SortableTh, sortRows, TableSearchInput, toggleSort, type SortState } from './TableControls';
 import { clsTone, fmtMoney, fmtPct, fmtPrice } from '../utils/format';
+
+type HoldingSortKey = 'symbol' | 'shares' | 'avg_cost' | 'market_value' | 'unrealized_pl_pct' | 'action_zone' | 'buy_score' | 'sell_score' | 'days_to_earnings';
+type HoldingQuickFilter = 'all' | 'winners' | 'losers' | 'earnings';
+
+function zoneBadgeClass(zone: string): string {
+  const z = zone.toLowerCase();
+  if (z.includes('exit') || z.includes('sell')) return 'bg-rose-500/12 text-rose-700 dark:text-rose-300 border-rose-500/35';
+  if (z.includes('trim')) return 'bg-amber-500/12 text-amber-800 dark:text-amber-200 border-amber-500/35';
+  if (z.includes('buy') || z.includes('accumulate')) return 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 border-emerald-500/35';
+  if (z.includes('unavailable')) return 'bg-slate-500/10 text-[var(--ink-muted)] border-[var(--border-subtle)]';
+  return 'bg-[var(--bg-subtle)] text-[var(--ink-primary)] border-[var(--border-subtle)]';
+}
 
 interface Props {
   dark: boolean;
@@ -32,6 +45,85 @@ export const PortfolioSection: React.FC<Props> = ({ dark, onSelectSymbol, onAskM
   const [schwabLabel, setSchwabLabel] = useState('Bhargav Schwab');
   const [schwabOwner, setSchwabOwner] = useState('Mine');
   const fileRef = useRef<HTMLInputElement | null>(null);
+
+  // Holdings table filter & sort state
+  const [zoneFilter, setZoneFilter] = useState<string>('all');
+  const [acctFilter, setAcctFilter] = useState<string>('all');
+  const [sectorFilter, setSectorFilter] = useState<string>('all');
+  const [quickFilter, setQuickFilter] = useState<HoldingQuickFilter>('all');
+  const [holdingQuery, setHoldingQuery] = useState('');
+  const [holdingSort, setHoldingSort] = useState<SortState<HoldingSortKey>>({ key: 'market_value', dir: 'desc' });
+
+  const actionZoneOptions = useMemo(() => {
+    const hs = pf?.holdings || [];
+    const counts = new Map<string, number>();
+    for (const h of hs) {
+      counts.set(h.action_zone, (counts.get(h.action_zone) || 0) + 1);
+    }
+    const toneFor = (z: string): 'emerald' | 'rose' | 'amber' | 'sky' | undefined => {
+      const l = z.toLowerCase();
+      if (l.includes('exit') || l.includes('sell')) return 'rose';
+      if (l.includes('trim')) return 'amber';
+      if (l.includes('buy') || l.includes('accumulate')) return 'emerald';
+      return undefined;
+    };
+    return [
+      { key: 'all', label: 'All Zones', count: hs.length },
+      ...Array.from(counts.entries())
+        .sort((a, b) => b[1] - a[1])
+        .map(([z, cnt]) => ({ key: z, label: z, count: cnt, tone: toneFor(z) })),
+    ];
+  }, [pf?.holdings]);
+
+  const accountFilterOptions = useMemo(() => {
+    const s = new Set<string>();
+    for (const h of pf?.holdings || []) {
+      for (const a of h.accounts) s.add(a);
+    }
+    return Array.from(s).sort();
+  }, [pf?.holdings]);
+
+  const sectorFilterOptions = useMemo(() => {
+    const s = new Set<string>();
+    for (const h of pf?.holdings || []) {
+      if (h.sector) s.add(h.sector);
+    }
+    return Array.from(s).sort();
+  }, [pf?.holdings]);
+
+  const hasHoldingFilters =
+    zoneFilter !== 'all' || acctFilter !== 'all' || sectorFilter !== 'all' || quickFilter !== 'all' || holdingQuery.trim() !== '';
+
+  const filteredHoldings = useMemo(() => {
+    const q = holdingQuery.trim().toLowerCase();
+    const list = (pf?.holdings || []).filter((h) => {
+      if (zoneFilter !== 'all' && h.action_zone !== zoneFilter) return false;
+      if (acctFilter !== 'all' && !h.accounts.includes(acctFilter)) return false;
+      if (sectorFilter !== 'all' && h.sector !== sectorFilter) return false;
+      if (quickFilter === 'winners' && !(h.unrealized_pl_pct !== null && h.unrealized_pl_pct > 0)) return false;
+      if (quickFilter === 'losers' && !(h.unrealized_pl_pct !== null && h.unrealized_pl_pct < 0)) return false;
+      if (quickFilter === 'earnings' && !(h.days_to_earnings !== null && h.days_to_earnings >= 0 && h.days_to_earnings <= 35)) return false;
+      if (q) {
+        const hay = `${h.symbol} ${h.name} ${h.sector} ${h.accounts.join(' ')} ${h.action_zone}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+    const getters: Record<HoldingSortKey, (h: PortfolioDashboard['holdings'][0]) => string | number | null | undefined> = {
+      symbol: (h) => h.symbol,
+      shares: (h) => h.shares,
+      avg_cost: (h) => h.avg_cost,
+      market_value: (h) => h.market_value,
+      unrealized_pl_pct: (h) => h.unrealized_pl_pct,
+      action_zone: (h) => h.action_zone,
+      buy_score: (h) => h.buy_score,
+      sell_score: (h) => h.sell_score,
+      days_to_earnings: (h) => h.days_to_earnings,
+    };
+    return sortRows(list, getters[holdingSort.key], holdingSort.dir);
+  }, [pf?.holdings, zoneFilter, acctFilter, sectorFilter, quickFilter, holdingQuery, holdingSort]);
+
+  const onHoldingSort = (k: HoldingSortKey) => setHoldingSort((p) => toggleSort(p, k, k === 'symbol' || k === 'action_zone' || k === 'days_to_earnings' ? 'asc' : 'desc'));
 
   const textColor = dark ? '#94a3b8' : '#64748b';
   const gridColor = dark ? 'rgba(148,163,184,0.12)' : 'rgba(30,41,59,0.08)';
@@ -279,42 +371,116 @@ export const PortfolioSection: React.FC<Props> = ({ dark, onSelectSymbol, onAskM
       {/* Combined Holdings Table */}
       {(pf?.holdings || []).length > 0 && (
         <>
-          <div className="card-surface p-5 sm:p-6">
-            <h3 className="font-serif-display text-2xl text-[var(--ink-primary)] mb-3">Combined Holdings × Live ExitLens Signals</h3>
+          <div className="card-surface p-5 sm:p-6 space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+              <h3 className="font-serif-display text-2xl text-[var(--ink-primary)]">Combined Holdings × Live ExitLens Signals</h3>
+              <div className="flex items-center gap-2 text-[11px] font-mono-num text-[var(--ink-muted)]">
+                <span>Showing {filteredHoldings.length} of {pf!.holdings.length}</span>
+                {hasHoldingFilters && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setZoneFilter('all');
+                      setAcctFilter('all');
+                      setSectorFilter('all');
+                      setQuickFilter('all');
+                      setHoldingQuery('');
+                    }}
+                    className="font-sans text-[11px] font-medium text-[var(--accent-gold)] hover:underline cursor-pointer"
+                  >
+                    Clear filters
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* Action Zone Filter Pills */}
+            <FilterPills options={actionZoneOptions} value={zoneFilter} onChange={setZoneFilter} />
+
+            {/* Search, Account, Sector & Quick Filters */}
+            <div className="flex items-center flex-wrap gap-2">
+              <TableSearchInput
+                value={holdingQuery}
+                onChange={setHoldingQuery}
+                placeholder="Search ticker, name, account, sector…"
+                className="w-full sm:w-64"
+              />
+              <select
+                value={acctFilter}
+                onChange={(e) => setAcctFilter(e.target.value)}
+                className="px-2.5 py-1 rounded-lg text-[11px] bg-[var(--bg-subtle)] border border-[var(--border-subtle)] text-[var(--ink-primary)] cursor-pointer max-w-[220px]"
+              >
+                <option value="all">All Accounts</option>
+                {accountFilterOptions.map((a) => (
+                  <option key={a} value={a}>{a}</option>
+                ))}
+              </select>
+              <select
+                value={sectorFilter}
+                onChange={(e) => setSectorFilter(e.target.value)}
+                className="px-2.5 py-1 rounded-lg text-[11px] bg-[var(--bg-subtle)] border border-[var(--border-subtle)] text-[var(--ink-primary)] cursor-pointer"
+              >
+                <option value="all">All Sectors</option>
+                {sectorFilterOptions.map((s) => (
+                  <option key={s} value={s}>{s}</option>
+                ))}
+              </select>
+              <FilterPills
+                options={[
+                  { key: 'all', label: 'All' },
+                  { key: 'winners', label: 'Winners (+)', tone: 'emerald' },
+                  { key: 'losers', label: 'Losers (−)', tone: 'rose' },
+                  { key: 'earnings', label: 'Earnings ≤35d', tone: 'amber' },
+                ]}
+                value={quickFilter}
+                onChange={setQuickFilter}
+              />
+            </div>
+
             <div className="overflow-x-auto">
               <table className="w-full text-xs">
                 <thead>
-                  <tr className="text-[10px] uppercase tracking-wider text-[var(--ink-muted)] border-b border-[var(--border-subtle)]">
-                    <th className="text-left py-2">Ticker / Accounts</th>
-                    <th className="text-right py-2 px-2">Shares</th>
-                    <th className="text-right py-2 px-2">Avg Cost</th>
-                    <th className="text-right py-2 px-2">Value (Wt%)</th>
-                    <th className="text-right py-2 px-2">P&amp;L %</th>
-                    <th className="text-center py-2 px-2">Action Zone</th>
-                    <th className="text-right py-2 px-2">B / S</th>
-                    <th className="text-right py-2 pl-2">Earnings</th>
+                  <tr className="text-[10px] text-[var(--ink-muted)] border-b border-[var(--border-subtle)]">
+                    <SortableTh label="Ticker / Accounts" sortKey="symbol" sort={holdingSort} onToggle={onHoldingSort} className="py-2" />
+                    <SortableTh label="Shares" sortKey="shares" sort={holdingSort} onToggle={onHoldingSort} align="right" className="py-2 px-2" />
+                    <SortableTh label="Avg Cost" sortKey="avg_cost" sort={holdingSort} onToggle={onHoldingSort} align="right" className="py-2 px-2" />
+                    <SortableTh label="Value (Wt%)" sortKey="market_value" sort={holdingSort} onToggle={onHoldingSort} align="right" className="py-2 px-2" />
+                    <SortableTh label="P&L %" sortKey="unrealized_pl_pct" sort={holdingSort} onToggle={onHoldingSort} align="right" className="py-2 px-2" />
+                    <SortableTh label="Action Zone" sortKey="action_zone" sort={holdingSort} onToggle={onHoldingSort} align="center" className="py-2 px-2" />
+                    <SortableTh label="Buy" sortKey="buy_score" sort={holdingSort} onToggle={onHoldingSort} align="right" className="py-2 px-1" />
+                    <SortableTh label="Sell" sortKey="sell_score" sort={holdingSort} onToggle={onHoldingSort} align="right" className="py-2 px-1" />
+                    <SortableTh label="Earnings" sortKey="days_to_earnings" sort={holdingSort} onToggle={onHoldingSort} align="right" className="py-2 pl-2" />
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[var(--border-subtle)] font-mono-num">
-                  {pf!.holdings.map((h) => (
-                    <tr key={h.symbol} className="hover:bg-[var(--bg-subtle)]/50">
-                      <td className="py-2 font-sans">
-                        <button onClick={() => onSelectSymbol(h.symbol)} className="font-mono-num font-bold text-[var(--ink-primary)] hover:text-[var(--accent-gold)] cursor-pointer">
-                          {h.symbol} →
-                        </button>
-                        <div className="text-[10px] text-[var(--ink-muted)]">{h.accounts.join(', ')}</div>
+                  {filteredHoldings.length === 0 ? (
+                    <tr>
+                      <td colSpan={9} className="py-6 text-center font-sans text-xs text-[var(--ink-muted)]">
+                        No holdings match your current filters.
                       </td>
-                      <td className="py-2 px-2 text-right">{h.shares}</td>
-                      <td className="py-2 px-2 text-right">{fmtPrice(h.avg_cost)}</td>
-                      <td className="py-2 px-2 text-right">{fmtMoney(h.market_value)} <span className="text-[var(--ink-muted)]">({h.weight_pct}%)</span></td>
-                      <td className={`py-2 px-2 text-right font-semibold ${clsTone(h.unrealized_pl_pct)}`}>{fmtPct(h.unrealized_pl_pct)}</td>
-                      <td className="py-2 px-2 text-center font-sans">
-                        <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-[var(--bg-subtle)] border border-[var(--border-subtle)]">{h.action_zone}</span>
-                      </td>
-                      <td className="py-2 px-2 text-right">{h.buy_score ?? '—'} / {h.sell_score ?? '—'}</td>
-                      <td className="py-2 pl-2 text-right">{h.days_to_earnings !== null && h.days_to_earnings !== undefined ? `${h.days_to_earnings}d` : '—'}</td>
                     </tr>
-                  ))}
+                  ) : (
+                    filteredHoldings.map((h) => (
+                      <tr key={h.symbol} className="hover:bg-[var(--bg-subtle)]/50">
+                        <td className="py-2 font-sans">
+                          <button onClick={() => onSelectSymbol(h.symbol)} className="font-mono-num font-bold text-[var(--ink-primary)] hover:text-[var(--accent-gold)] cursor-pointer">
+                            {h.symbol} →
+                          </button>
+                          <div className="text-[10px] text-[var(--ink-muted)]">{h.accounts.join(', ')}</div>
+                        </td>
+                        <td className="py-2 px-2 text-right">{h.shares}</td>
+                        <td className="py-2 px-2 text-right">{fmtPrice(h.avg_cost)}</td>
+                        <td className="py-2 px-2 text-right">{fmtMoney(h.market_value)} <span className="text-[var(--ink-muted)]">({h.weight_pct}%)</span></td>
+                        <td className={`py-2 px-2 text-right font-semibold ${clsTone(h.unrealized_pl_pct)}`}>{fmtPct(h.unrealized_pl_pct)}</td>
+                        <td className="py-2 px-2 text-center font-sans whitespace-nowrap">
+                          <span className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border ${zoneBadgeClass(h.action_zone)}`}>{h.action_zone}</span>
+                        </td>
+                        <td className="py-2 px-1 text-right text-emerald-700 dark:text-emerald-300">{h.buy_score ?? '—'}</td>
+                        <td className="py-2 px-1 text-right text-rose-700 dark:text-rose-300">{h.sell_score ?? '—'}</td>
+                        <td className="py-2 pl-2 text-right">{h.days_to_earnings !== null && h.days_to_earnings !== undefined ? `${h.days_to_earnings}d` : '—'}</td>
+                      </tr>
+                    ))
+                  )}
                 </tbody>
               </table>
             </div>

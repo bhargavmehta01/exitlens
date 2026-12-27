@@ -4,7 +4,12 @@ import { History, Info } from 'lucide-react';
 import type { AnalysisResponse } from '../types';
 import { EChartBox } from './EChartBox';
 import { InfoTip } from './InfoTip';
+import { FilterPills, SortableTh, sortRows, TableSearchInput, toggleSort, type SortState } from './TableControls';
 import { clsTone, fmtPct, fmtPrice } from '../utils/format';
+
+type BtSortKey = 'date' | 'filed_used' | 'signal' | 'sell_score' | 'close' | 'forward_ret_pct' | 'outcome';
+type BtSignalFilter = 'all' | 'SELL_REVIEW' | 'BUY_ZONE' | 'HOLD';
+type BtOutcomeFilter = 'all' | 'correct' | 'wrong';
 
 interface Props {
   data: AnalysisResponse;
@@ -14,11 +19,37 @@ interface Props {
 export const BacktestSection: React.FC<Props> = ({ data, dark }) => {
   const bt = data.backtest;
   const [horizon, setHorizon] = useState<'20' | '60' | '120'>('60');
+  const [sigFilter, setSigFilter] = useState<BtSignalFilter>('all');
+  const [outFilter, setOutFilter] = useState<BtOutcomeFilter>('all');
+  const [decQuery, setDecQuery] = useState('');
+  const [decSort, setDecSort] = useState<SortState<BtSortKey>>({ key: 'date', dir: 'desc' });
 
   const textColor = dark ? '#94a3b8' : '#64748b';
   const gridColor = dark ? 'rgba(148,163,184,0.12)' : 'rgba(30,41,59,0.08)';
 
   const hData = bt.horizons?.[horizon];
+
+  const filteredDecisions = useMemo(() => {
+    const raw = hData?.decisions || [];
+    const q = decQuery.trim().toLowerCase();
+    const list = raw.filter((dec) => {
+      if (sigFilter !== 'all' && dec.signal !== sigFilter) return false;
+      if (outFilter === 'correct' && dec.outcome !== 'correct') return false;
+      if (outFilter === 'wrong' && (dec.signal === 'HOLD' || dec.outcome === 'correct')) return false;
+      if (q && !`${dec.date} ${dec.filed_used || ''} ${dec.signal}`.toLowerCase().includes(q)) return false;
+      return true;
+    });
+    const getters: Record<BtSortKey, (d: NonNullable<typeof hData>['decisions'][0]) => string | number | null | undefined> = {
+      date: (d) => d.date,
+      filed_used: (d) => d.filed_used,
+      signal: (d) => d.signal,
+      sell_score: (d) => d.sell_score,
+      close: (d) => d.close,
+      forward_ret_pct: (d) => d.forward_ret_pct,
+      outcome: (d) => (d.signal === 'HOLD' ? null : d.outcome),
+    };
+    return sortRows(list, getters[decSort.key], decSort.dir);
+  }, [hData?.decisions, sigFilter, outFilter, decQuery, decSort]);
 
   const equityOption = useMemo<echarts.EChartsOption>(() => {
     const curve = hData?.equity_curve || [];
@@ -221,28 +252,55 @@ export const BacktestSection: React.FC<Props> = ({ data, dark }) => {
       </div>
 
       {/* Audit Log */}
-      <div className="card-surface p-5 sm:p-6">
-        <div className="flex items-center gap-2 mb-3">
-          <History className="w-4 h-4 text-[var(--accent-gold)]" />
-          <h3 className="font-serif-display text-2xl text-[var(--ink-primary)]">
-            Inspectable Point-in-Time Decisions ({hData.decisions.length} shown)
-          </h3>
+      <div className="card-surface p-5 sm:p-6 space-y-3">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <History className="w-4 h-4 text-[var(--accent-gold)]" />
+            <h3 className="font-serif-display text-2xl text-[var(--ink-primary)]">
+              Inspectable Point-in-Time Decisions ({filteredDecisions.length} of {hData.decisions.length})
+            </h3>
+          </div>
+          <TableSearchInput value={decQuery} onChange={setDecQuery} placeholder="Filter date (e.g. 2025)…" className="w-48" />
+        </div>
+        <div className="flex items-center flex-wrap gap-2">
+          <FilterPills
+            options={[
+              { key: 'all', label: 'All Signals', count: hData.decisions.length },
+              { key: 'SELL_REVIEW', label: 'SELL_REVIEW', count: hData.decisions.filter((d) => d.signal === 'SELL_REVIEW').length, tone: 'rose' },
+              { key: 'BUY_ZONE', label: 'BUY_ZONE', count: hData.decisions.filter((d) => d.signal === 'BUY_ZONE').length, tone: 'emerald' },
+              { key: 'HOLD', label: 'HOLD', count: hData.decisions.filter((d) => d.signal === 'HOLD').length },
+            ]}
+            value={sigFilter}
+            onChange={setSigFilter}
+          />
+          <FilterPills
+            options={[
+              { key: 'all', label: 'All Outcomes' },
+              { key: 'correct', label: '✓ Helped', tone: 'emerald' },
+              { key: 'wrong', label: '✗ Missed', tone: 'rose' },
+            ]}
+            value={outFilter}
+            onChange={setOutFilter}
+          />
         </div>
         <div className="overflow-x-auto max-h-96 overflow-y-auto">
           <table className="w-full text-xs">
             <thead className="sticky top-0 bg-[var(--bg-card)]">
-              <tr className="text-[10px] uppercase tracking-wider text-[var(--ink-muted)] border-b border-[var(--border-subtle)]">
-                <th className="text-left py-2 pr-2">Decision Date</th>
-                <th className="text-left py-2 px-2">SEC Filed Used</th>
-                <th className="text-center py-2 px-2">Signal</th>
-                <th className="text-right py-2 px-2">B / S Score</th>
-                <th className="text-right py-2 px-2">Price</th>
-                <th className="text-right py-2 px-2">{horizon}D Fwd Ret</th>
-                <th className="text-center py-2 pl-2">Outcome</th>
+              <tr className="text-[10px] text-[var(--ink-muted)] border-b border-[var(--border-subtle)]">
+                <SortableTh label="Decision Date" sortKey="date" sort={decSort} onToggle={(k) => setDecSort((p) => toggleSort(p, k, 'desc'))} className="py-2 pr-2" />
+                <SortableTh label="SEC Filed Used" sortKey="filed_used" sort={decSort} onToggle={(k) => setDecSort((p) => toggleSort(p, k, 'desc'))} className="py-2 px-2" />
+                <SortableTh label="Signal" sortKey="signal" sort={decSort} onToggle={(k) => setDecSort((p) => toggleSort(p, k, 'asc'))} align="center" className="py-2 px-2" />
+                <SortableTh label="B / S Score" sortKey="sell_score" sort={decSort} onToggle={(k) => setDecSort((p) => toggleSort(p, k, 'desc'))} align="right" className="py-2 px-2" />
+                <SortableTh label="Price" sortKey="close" sort={decSort} onToggle={(k) => setDecSort((p) => toggleSort(p, k, 'desc'))} align="right" className="py-2 px-2" />
+                <SortableTh label={`${horizon}D Fwd Ret`} sortKey="forward_ret_pct" sort={decSort} onToggle={(k) => setDecSort((p) => toggleSort(p, k, 'desc'))} align="right" className="py-2 px-2" />
+                <SortableTh label="Outcome" sortKey="outcome" sort={decSort} onToggle={(k) => setDecSort((p) => toggleSort(p, k, 'asc'))} align="center" className="py-2 pl-2" />
               </tr>
             </thead>
             <tbody>
-              {hData.decisions.map((dec) => (
+              {filteredDecisions.length === 0 ? (
+                <tr><td colSpan={7} className="py-6 text-center text-[var(--ink-muted)]">No backtest decisions match your filters.</td></tr>
+              ) : (
+                filteredDecisions.map((dec) => (
                 <tr key={dec.date} className="border-b last:border-b-0 border-[var(--border-subtle)]">
                   <td className="py-2 pr-2 font-mono-num text-[var(--ink-primary)]">{dec.date}</td>
                   <td className="py-2 px-2 font-mono-num text-[var(--ink-muted)]">{dec.filed_used || '—'}</td>
@@ -276,7 +334,8 @@ export const BacktestSection: React.FC<Props> = ({ data, dark }) => {
                     )}
                   </td>
                 </tr>
-              ))}
+                ))
+              )}
             </tbody>
           </table>
         </div>

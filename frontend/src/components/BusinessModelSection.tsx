@@ -4,7 +4,10 @@ import { Banknote, Building2, CheckCircle2, ChevronDown, ChevronUp, ExternalLink
 import type { AnalysisResponse } from '../types';
 import { EChartBox } from './EChartBox';
 import { InfoTip } from './InfoTip';
+import { SortableTh, sortRows, TableSearchInput, toggleSort, type SortState } from './TableControls';
 import { clsTone, fmtMoney, fmtPct } from '../utils/format';
+
+type PeerSortKey = 'symbol' | 'cogs_pct_rev' | 'gross_margin_pct' | 'op_margin_pct' | 'revenue_growth_pct' | 'forward_pe';
 
 interface Props {
   data: AnalysisResponse;
@@ -25,7 +28,23 @@ export const BusinessModelSection: React.FC<Props> = ({ data, dark, onAskMetric 
   const [cashTab, setCashTab] = useState<'interest' | 'balance'>('interest');
   const [excerptTab, setExcerptTab] = useState<ExcerptCat>('order_book_rpo');
   const [showPiotroski, setShowPiotroski] = useState(false);
+  const [peerQuery, setPeerQuery] = useState('');
+  const [peerSort, setPeerSort] = useState<SortState<PeerSortKey>>({ key: 'op_margin_pct', dir: 'desc' });
   const { business_model: bm, peer_pulse: pp, high_52w_synthesis: h52, accounting: acc } = data;
+
+  const filteredPeers = useMemo(() => {
+    const q = peerQuery.trim().toLowerCase();
+    const list = (pp.peers || []).filter((p) => !q || `${p.symbol} ${p.name}`.toLowerCase().includes(q));
+    const getters: Record<PeerSortKey, (p: typeof pp.peers[0]) => string | number | null | undefined> = {
+      symbol: (p) => p.symbol,
+      cogs_pct_rev: (p) => p.cogs_pct_rev,
+      gross_margin_pct: (p) => p.gross_margin_pct,
+      op_margin_pct: (p) => p.op_margin_pct,
+      revenue_growth_pct: (p) => p.revenue_growth_pct,
+      forward_pe: (p) => p.forward_pe,
+    };
+    return sortRows(list, getters[peerSort.key], peerSort.dir);
+  }, [pp.peers, peerQuery, peerSort]);
   const ue = bm.unit_economics;
   const rm = bm.rate_cashflow_mechanics;
   const moat = bm.competitive_moat;
@@ -192,16 +211,23 @@ export const BusinessModelSection: React.FC<Props> = ({ data, dark, onAskMetric 
 
         <EChartBox option={cogsChartOption} height={250} />
 
+        <div className="flex items-center justify-between flex-wrap gap-2">
+          <TableSearchInput value={peerQuery} onChange={setPeerQuery} placeholder="Filter peers by ticker or name…" className="w-56" />
+          <span className="text-[10px] font-mono-num text-[var(--ink-muted)]">
+            Showing {filteredPeers.length} of {pp.peers.length} peers (+ target &amp; median pinned)
+          </span>
+        </div>
+
         <div className="overflow-x-auto">
           <table className="w-full text-xs">
             <thead>
-              <tr className="text-[10px] uppercase tracking-wider text-[var(--ink-muted)] border-b border-[var(--border-subtle)]">
-                <th className="text-left py-2">Company</th>
-                <th className="text-right py-2 px-2">COGS % Rev</th>
-                <th className="text-right py-2 px-2">Gross Mgn</th>
-                <th className="text-right py-2 px-2">Op Mgn</th>
-                <th className="text-right py-2 px-2">Rev YoY</th>
-                <th className="text-right py-2 pl-2">Fwd P/E</th>
+              <tr className="text-[10px] text-[var(--ink-muted)] border-b border-[var(--border-subtle)]">
+                <SortableTh label="Company" sortKey="symbol" sort={peerSort} onToggle={(k) => setPeerSort((p) => toggleSort(p, k, 'asc'))} className="py-2" />
+                <SortableTh label="COGS % Rev" sortKey="cogs_pct_rev" sort={peerSort} onToggle={(k) => setPeerSort((p) => toggleSort(p, k, 'asc'))} align="right" className="py-2 px-2" />
+                <SortableTh label="Gross Mgn" sortKey="gross_margin_pct" sort={peerSort} onToggle={(k) => setPeerSort((p) => toggleSort(p, k, 'desc'))} align="right" className="py-2 px-2" />
+                <SortableTh label="Op Mgn" sortKey="op_margin_pct" sort={peerSort} onToggle={(k) => setPeerSort((p) => toggleSort(p, k, 'desc'))} align="right" className="py-2 px-2" />
+                <SortableTh label="Rev YoY" sortKey="revenue_growth_pct" sort={peerSort} onToggle={(k) => setPeerSort((p) => toggleSort(p, k, 'desc'))} align="right" className="py-2 px-2" />
+                <SortableTh label="Fwd P/E" sortKey="forward_pe" sort={peerSort} onToggle={(k) => setPeerSort((p) => toggleSort(p, k, 'asc'))} align="right" className="py-2 pl-2" />
               </tr>
             </thead>
             <tbody className="divide-y divide-[var(--border-subtle)] font-mono-num">
@@ -213,7 +239,7 @@ export const BusinessModelSection: React.FC<Props> = ({ data, dark, onAskMetric 
                 <td className={`py-2 px-2 text-right ${clsTone(moat.company_rev_growth_pct)}`}>{fmtPct(moat.company_rev_growth_pct)}</td>
                 <td className="py-2 pl-2 text-right">{moat.company_forward_pe ? `${moat.company_forward_pe}x` : '—'}</td>
               </tr>
-              {pp.peers.map((p) => (
+              {filteredPeers.map((p) => (
                 <tr key={p.symbol}>
                   <td className="py-2 font-sans"><strong className="font-mono-num">{p.symbol}</strong> <span className="text-[var(--ink-muted)] hidden sm:inline">{p.name}</span></td>
                   <td className="py-2 px-2 text-right">{fmtPct(p.cogs_pct_rev, false)}</td>

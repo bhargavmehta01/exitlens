@@ -4,7 +4,11 @@ import { Activity, Droplets, Sparkles } from 'lucide-react';
 import type { AnalysisResponse, RegimeRow } from '../types';
 import { EChartBox } from './EChartBox';
 import { InfoTip } from './InfoTip';
+import { FilterPills, SortableTh, sortRows, TableSearchInput, toggleSort, type SortState } from './TableControls';
 import { clsTone, fmtPct } from '../utils/format';
+
+type RegimeSortKey = 'regime' | 'months' | 'median_monthly_pct' | 'vs_spx_median_pct' | 'geom_ann_return_pct' | 'win_rate_pct';
+type RegimeFilterKey = 'all' | 'reliable' | 'positive' | 'beat_spx';
 
 interface Props {
   data: AnalysisResponse;
@@ -15,6 +19,9 @@ interface Props {
 export const MacroImpactSection: React.FC<Props> = ({ data, dark, onAskMetric }) => {
   const [regimeTab, setRegimeTab] = useState<'rate' | 'cpi' | 'vix'>('rate');
   const [liqChartMode, setLiqChartMode] = useState<'net_spx' | 'components'>('net_spx');
+  const [regimeFilter, setRegimeFilter] = useState<RegimeFilterKey>('all');
+  const [regimeQuery, setRegimeQuery] = useState('');
+  const [regimeSort, setRegimeSort] = useState<SortState<RegimeSortKey>>({ key: 'months', dir: 'desc' });
   const ma = data.macro_analysis;
   const liq = data.liquidity;
 
@@ -27,6 +34,26 @@ export const MacroImpactSection: React.FC<Props> = ({ data, dark, onAskMetric })
     if (regimeTab === 'cpi') return ma.cpi_regimes || [];
     return ma.vix_regimes || [];
   }, [ma, regimeTab]);
+
+  const filteredRegimes = useMemo(() => {
+    const q = regimeQuery.trim().toLowerCase();
+    const list = activeRegimes.filter((r) => {
+      if (regimeFilter === 'reliable' && r.months < 5) return false;
+      if (regimeFilter === 'positive' && !((r.median_monthly_pct ?? -1) > 0)) return false;
+      if (regimeFilter === 'beat_spx' && !((r.vs_spx_median_pct ?? -1) > 0)) return false;
+      if (q && !r.regime.toLowerCase().includes(q)) return false;
+      return true;
+    });
+    const getters: Record<RegimeSortKey, (r: RegimeRow) => string | number | null | undefined> = {
+      regime: (r) => r.regime,
+      months: (r) => r.months,
+      median_monthly_pct: (r) => r.median_monthly_pct,
+      vs_spx_median_pct: (r) => r.vs_spx_median_pct,
+      geom_ann_return_pct: (r) => r.geom_ann_return_pct,
+      win_rate_pct: (r) => r.win_rate_pct,
+    };
+    return sortRows(list, getters[regimeSort.key], regimeSort.dir);
+  }, [activeRegimes, regimeFilter, regimeQuery, regimeSort]);
 
   const liquidityChartOption = useMemo<echarts.EChartsOption>(() => {
     const ws = liq?.weekly_series || [];
@@ -268,20 +295,33 @@ export const MacroImpactSection: React.FC<Props> = ({ data, dark, onAskMetric })
 
           <EChartBox option={regimeChartOption} height={260} />
 
-          <div className="mt-3 overflow-x-auto">
+          <div className="mt-3 space-y-2 overflow-x-auto">
+            <div className="flex items-center justify-between flex-wrap gap-2">
+              <FilterPills
+                options={[
+                  { key: 'all', label: 'All' },
+                  { key: 'reliable', label: '≥5 mo' },
+                  { key: 'positive', label: 'Positive Mo', tone: 'emerald' },
+                  { key: 'beat_spx', label: 'Beat S&P', tone: 'amber' },
+                ]}
+                value={regimeFilter}
+                onChange={setRegimeFilter}
+              />
+              <TableSearchInput value={regimeQuery} onChange={setRegimeQuery} placeholder="Filter regime…" className="w-40" />
+            </div>
             <table className="w-full text-xs">
               <thead>
-                <tr className="text-[10px] uppercase tracking-wider text-[var(--ink-muted)] border-b border-[var(--border-subtle)]">
-                  <th className="text-left py-2 pr-2">Regime</th>
-                  <th className="text-right py-2 px-2">Months</th>
-                  <th className="text-right py-2 px-2">Median Mo</th>
-                  <th className="text-right py-2 px-2">vs. S&amp;P 500</th>
-                  <th className="text-right py-2 px-2">Geom. Ann.</th>
-                  <th className="text-right py-2 pl-2">Win Rate</th>
+                <tr className="text-[10px] text-[var(--ink-muted)] border-b border-[var(--border-subtle)]">
+                  <SortableTh label="Regime" sortKey="regime" sort={regimeSort} onToggle={(k) => setRegimeSort((p) => toggleSort(p, k, 'asc'))} className="py-2 pr-2" />
+                  <SortableTh label="Months" sortKey="months" sort={regimeSort} onToggle={(k) => setRegimeSort((p) => toggleSort(p, k, 'desc'))} align="right" className="py-2 px-2" />
+                  <SortableTh label="Median Mo" sortKey="median_monthly_pct" sort={regimeSort} onToggle={(k) => setRegimeSort((p) => toggleSort(p, k, 'desc'))} align="right" className="py-2 px-2" />
+                  <SortableTh label="vs. S&P 500" sortKey="vs_spx_median_pct" sort={regimeSort} onToggle={(k) => setRegimeSort((p) => toggleSort(p, k, 'desc'))} align="right" className="py-2 px-2" />
+                  <SortableTh label="Geom. Ann." sortKey="geom_ann_return_pct" sort={regimeSort} onToggle={(k) => setRegimeSort((p) => toggleSort(p, k, 'desc'))} align="right" className="py-2 px-2" />
+                  <SortableTh label="Win Rate" sortKey="win_rate_pct" sort={regimeSort} onToggle={(k) => setRegimeSort((p) => toggleSort(p, k, 'desc'))} align="right" className="py-2 pl-2" />
                 </tr>
               </thead>
               <tbody>
-                {activeRegimes.map((r) => (
+                {filteredRegimes.map((r) => (
                   <tr key={r.regime} className="border-b last:border-b-0 border-[var(--border-subtle)]">
                     <td className="py-2 pr-2 font-medium text-[var(--ink-primary)]">{r.regime}</td>
                     <td className="py-2 px-2 text-right font-mono-num text-[var(--ink-muted)]">{r.months}</td>

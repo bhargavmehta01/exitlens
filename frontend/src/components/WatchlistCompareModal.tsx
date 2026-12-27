@@ -1,8 +1,11 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Plus, Trash2, X } from 'lucide-react';
 import { compareStocks } from '../api';
 import type { CompareItem } from '../types';
+import { FilterPills, TableSearchInput } from './TableControls';
 import { clsTone, fmtMoney, fmtPct, fmtPrice } from '../utils/format';
+
+type MetricCat = 'all' | 'Valuation' | 'Moat & Margins' | 'Growth & Risk';
 
 interface Props {
   open: boolean;
@@ -27,6 +30,36 @@ export const WatchlistCompareModal: React.FC<Props> = ({
   const [rows, setRows] = useState<CompareItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [newTicker, setNewTicker] = useState('');
+  const [metricQuery, setMetricQuery] = useState('');
+  const [metricCat, setMetricCat] = useState<MetricCat>('all');
+
+  const compareRows = useMemo(() => {
+    const all: { label: string; category: Exclude<MetricCat, 'all'>; vals: string[]; toneVals?: (number | null | undefined)[] }[] = [
+      { label: 'Price', category: 'Valuation', vals: rows.map((r) => fmtPrice(r.price)) },
+      { label: 'Market Cap', category: 'Valuation', vals: rows.map((r) => fmtMoney(r.market_cap)) },
+      { label: 'Action Zone', category: 'Growth & Risk', vals: rows.map((r) => r.action_zone || '—') },
+      { label: 'Buy / Sell Score', category: 'Growth & Risk', vals: rows.map((r) => `${r.buy_score ?? '—'} / ${r.sell_score ?? '—'}`) },
+      { label: '52W High × Quality', category: 'Growth & Risk', vals: rows.map((r) => r.high_52w_label || '—') },
+      { label: 'Revenue YoY', category: 'Growth & Risk', vals: rows.map((r) => fmtPct(r.rev_yoy_pct)), toneVals: rows.map((r) => r.rev_yoy_pct) },
+      { label: 'RPO Order Book YoY', category: 'Growth & Risk', vals: rows.map((r) => fmtPct(r.rpo_yoy_pct)), toneVals: rows.map((r) => r.rpo_yoy_pct) },
+      { label: 'COGS % of Rev (lower better)', category: 'Moat & Margins', vals: rows.map((r) => fmtPct(r.cogs_pct_rev, false)) },
+      { label: 'Gross Margin', category: 'Moat & Margins', vals: rows.map((r) => fmtPct(r.gross_margin_pct, false)) },
+      { label: 'Operating Margin', category: 'Moat & Margins', vals: rows.map((r) => fmtPct(r.op_margin_pct)), toneVals: rows.map((r) => r.op_margin_pct) },
+      { label: 'FCF Margin', category: 'Moat & Margins', vals: rows.map((r) => fmtPct(r.fcf_margin_pct)), toneVals: rows.map((r) => r.fcf_margin_pct) },
+      { label: 'Forward P/E', category: 'Valuation', vals: rows.map((r) => (r.forward_pe ? `${r.forward_pe.toFixed(1)}x${r.peer_pe_premium_flag ? ' ⚠' : ''}` : '—')) },
+      { label: 'Rev DCF Implied 10Y Growth', category: 'Valuation', vals: rows.map((r) => fmtPct(r.implied_10y_growth_pct, false)) },
+      { label: 'Cash % of Assets', category: 'Moat & Margins', vals: rows.map((r) => (r.cash_pct_of_assets !== null && r.cash_pct_of_assets !== undefined ? `${r.cash_pct_of_assets.toFixed(1)}%${r.cash_is_material ? '' : ' (<10%)'}` : '—')) },
+      { label: 'Insider Signal (Form 4)', category: 'Growth & Risk', vals: rows.map((r) => r.insider_signal || '—') },
+      { label: '60D Backtest Sell Hit', category: 'Growth & Risk', vals: rows.map((r) => (r.backtest_60d_sell_hit_pct !== null && r.backtest_60d_sell_hit_pct !== undefined ? `${r.backtest_60d_sell_hit_pct}%` : '—')) },
+      { label: '5Y Sharpe Ratio', category: 'Growth & Risk', vals: rows.map((r) => (r.sharpe_5y !== null && r.sharpe_5y !== undefined ? r.sharpe_5y.toFixed(2) : '—')) },
+    ];
+    const q = metricQuery.trim().toLowerCase();
+    return all.filter((item) => {
+      if (metricCat !== 'all' && item.category !== metricCat) return false;
+      if (q && !item.label.toLowerCase().includes(q) && !item.category.toLowerCase().includes(q)) return false;
+      return true;
+    });
+  }, [rows, metricCat, metricQuery]);
 
   const handleQuickAdd = (e: React.FormEvent) => {
     e.preventDefault();
@@ -148,7 +181,20 @@ export const WatchlistCompareModal: React.FC<Props> = ({
             Loading comparison across {selected.join(', ')}…
           </div>
         ) : rows.length > 0 ? (
-          <div className="overflow-x-auto">
+          <div className="space-y-3 overflow-x-auto">
+            <div className="flex items-center justify-between flex-wrap gap-2">
+              <FilterPills
+                options={[
+                  { key: 'all', label: 'All Metrics' },
+                  { key: 'Valuation', label: 'Valuation' },
+                  { key: 'Moat & Margins', label: 'Moat & Margins' },
+                  { key: 'Growth & Risk', label: 'Growth & Risk' },
+                ]}
+                value={metricCat}
+                onChange={setMetricCat}
+              />
+              <TableSearchInput value={metricQuery} onChange={setMetricQuery} placeholder="Filter metrics (P/E, RPO, Sharpe)…" className="w-56" />
+            </div>
             <table className="w-full text-xs">
               <thead>
                 <tr className="border-b border-[var(--border-subtle)] text-[var(--ink-muted)]">
@@ -170,23 +216,11 @@ export const WatchlistCompareModal: React.FC<Props> = ({
                 </tr>
               </thead>
               <tbody className="divide-y divide-[var(--border-subtle)] font-mono-num">
-                <CmpRow label="Price" vals={rows.map((r) => fmtPrice(r.price))} />
-                <CmpRow label="Market Cap" vals={rows.map((r) => fmtMoney(r.market_cap))} />
-                <CmpRow label="Action Zone" vals={rows.map((r) => r.action_zone || '—')} />
-                <CmpRow label="Buy / Sell Score" vals={rows.map((r) => `${r.buy_score ?? '—'} / ${r.sell_score ?? '—'}`)} />
-                <CmpRow label="52W High × Quality" vals={rows.map((r) => r.high_52w_label || '—')} />
-                <CmpRow label="Revenue YoY" vals={rows.map((r) => fmtPct(r.rev_yoy_pct))} toneVals={rows.map((r) => r.rev_yoy_pct)} />
-                <CmpRow label="RPO Order Book YoY" vals={rows.map((r) => fmtPct(r.rpo_yoy_pct))} toneVals={rows.map((r) => r.rpo_yoy_pct)} />
-                <CmpRow label="COGS % of Rev (lower better)" vals={rows.map((r) => fmtPct(r.cogs_pct_rev, false))} />
-                <CmpRow label="Gross Margin" vals={rows.map((r) => fmtPct(r.gross_margin_pct, false))} />
-                <CmpRow label="Operating Margin" vals={rows.map((r) => fmtPct(r.op_margin_pct))} toneVals={rows.map((r) => r.op_margin_pct)} />
-                <CmpRow label="FCF Margin" vals={rows.map((r) => fmtPct(r.fcf_margin_pct))} toneVals={rows.map((r) => r.fcf_margin_pct)} />
-                <CmpRow label="Forward P/E" vals={rows.map((r) => (r.forward_pe ? `${r.forward_pe.toFixed(1)}x${r.peer_pe_premium_flag ? ' ⚠' : ''}` : '—'))} />
-                <CmpRow label="Rev DCF Implied 10Y Growth" vals={rows.map((r) => fmtPct(r.implied_10y_growth_pct, false))} />
-                <CmpRow label="Cash % of Assets" vals={rows.map((r) => (r.cash_pct_of_assets !== null && r.cash_pct_of_assets !== undefined ? `${r.cash_pct_of_assets.toFixed(1)}%${r.cash_is_material ? '' : ' (<10%)'}` : '—'))} />
-                <CmpRow label="Insider Signal (Form 4)" vals={rows.map((r) => r.insider_signal || '—')} />
-                <CmpRow label="60D Backtest Sell Hit" vals={rows.map((r) => (r.backtest_60d_sell_hit_pct !== null && r.backtest_60d_sell_hit_pct !== undefined ? `${r.backtest_60d_sell_hit_pct}%` : '—'))} />
-                <CmpRow label="5Y Sharpe Ratio" vals={rows.map((r) => (r.sharpe_5y !== null && r.sharpe_5y !== undefined ? r.sharpe_5y.toFixed(2) : '—'))} />
+                {compareRows.length === 0 ? (
+                  <tr><td colSpan={rows.length + 1} className="py-6 text-center font-sans text-[var(--ink-muted)]">No metrics match your filter.</td></tr>
+                ) : (
+                  compareRows.map((row) => <CmpRow key={row.label} label={row.label} vals={row.vals} toneVals={row.toneVals} />)
+                )}
               </tbody>
             </table>
           </div>

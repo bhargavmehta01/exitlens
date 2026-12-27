@@ -18,7 +18,13 @@ import { fetchRecentCongressTrades } from '../api';
 import type { AnalysisResponse, PoliticianTrade } from '../types';
 import { EChartBox } from './EChartBox';
 import { InfoTip } from './InfoTip';
+import { FilterPills, SortableTh, sortRows, TableSearchInput, toggleSort, type SortState } from './TableControls';
 import { clsTone, fmtMoney, fmtPct, fmtPrice } from '../utils/format';
+
+type InsiderSortKey = 'date' | 'owner' | 'code' | 'price' | 'value_usd';
+type PolSortKey = 'tx_date' | 'politician' | 'tx_type' | 'value_usd';
+type PolExtraFilter = 'all' | 'late' | 'House' | 'Senate';
+type AnomFilter = 'all' | 'accumulation' | 'distribution' | 'volatility_shock';
 
 interface Props {
   data: AnalysisResponse;
@@ -34,10 +40,24 @@ export const EarningsBacklogSection: React.FC<Props> = ({ data, dark, onAskMetri
   const textColor = dark ? '#94a3b8' : '#64748b';
   const gridColor = dark ? 'rgba(148,163,184,0.12)' : 'rgba(30,41,59,0.08)';
   const [polFilter, setPolFilter] = useState<CongressFilter>('all');
+  const [polExtra, setPolExtra] = useState<PolExtraFilter>('all');
+  const [polQuery, setPolQuery] = useState('');
+  const [polSort, setPolSort] = useState<SortState<PolSortKey>>({ key: 'tx_date', dir: 'desc' });
   const [showAllMarket, setShowAllMarket] = useState(false);
   const [allMarketLoading, setAllMarketLoading] = useState(false);
   const [allMarketTrades, setAllMarketTrades] = useState<PoliticianTrade[] | null>(null);
   const [allMarketError, setAllMarketError] = useState<string | null>(null);
+  const [allMarketQuery, setAllMarketQuery] = useState('');
+  const [allMarketFilter, setAllMarketFilter] = useState<CongressFilter>('all');
+
+  // Form 4 Insider filters
+  const [insType, setInsType] = useState<'all' | 'P' | 'S'>('all');
+  const [insMinVal, setInsMinVal] = useState<number>(0);
+  const [insQuery, setInsQuery] = useState('');
+  const [insSort, setInsSort] = useState<SortState<InsiderSortKey>>({ key: 'date', dir: 'desc' });
+
+  // ML Anomaly filter
+  const [anomFilter, setAnomFilter] = useState<AnomFilter>('all');
 
   const toggleAllMarket = async () => {
     const next = !showAllMarket;
@@ -56,14 +76,63 @@ export const EarningsBacklogSection: React.FC<Props> = ({ data, dark, onAskMetri
     }
   };
 
+  const filteredInsiders = useMemo(() => {
+    const q = insQuery.trim().toLowerCase();
+    const list = (insiders.transactions || []).filter((tx) => {
+      if (insType !== 'all' && tx.code !== insType) return false;
+      if (insMinVal > 0 && (tx.value_usd || 0) < insMinVal) return false;
+      if (q && !`${tx.owner} ${tx.title} ${tx.date}`.toLowerCase().includes(q)) return false;
+      return true;
+    });
+    const getters: Record<InsiderSortKey, (tx: AnalysisResponse['insiders']['transactions'][0]) => string | number | null | undefined> = {
+      date: (tx) => tx.date,
+      owner: (tx) => tx.owner,
+      code: (tx) => tx.code,
+      price: (tx) => tx.price,
+      value_usd: (tx) => tx.value_usd,
+    };
+    return sortRows(list, getters[insSort.key], insSort.dir);
+  }, [insiders.transactions, insType, insMinVal, insQuery, insSort]);
+
+  const filteredAnomalies = useMemo(() => {
+    const list = anomalies.anomalies || [];
+    if (anomFilter === 'all') return list.slice(0, 12);
+    return list.filter((a) => a.kind === anomFilter).slice(0, 12);
+  }, [anomalies.anomalies, anomFilter]);
+
+  const filteredAllMarket = useMemo(() => {
+    const q = allMarketQuery.trim().toLowerCase();
+    return (allMarketTrades || []).filter((t) => {
+      if (allMarketFilter === 'buy' && t.tx_type !== 'buy') return false;
+      if (allMarketFilter === 'sell' && t.tx_type !== 'sell') return false;
+      if (allMarketFilter === 'D' && t.party !== 'D') return false;
+      if (allMarketFilter === 'R' && t.party !== 'R') return false;
+      if (q && !`${t.ticker} ${t.politician} ${t.state} ${t.committees.join(' ')}`.toLowerCase().includes(q)) return false;
+      return true;
+    });
+  }, [allMarketTrades, allMarketFilter, allMarketQuery]);
+
   const filteredPolTrades = useMemo(() => {
-    const list = politicians?.transactions || [];
-    if (polFilter === 'buy') return list.filter((t) => t.tx_type === 'buy');
-    if (polFilter === 'sell') return list.filter((t) => t.tx_type === 'sell');
-    if (polFilter === 'D') return list.filter((t) => t.party === 'D');
-    if (polFilter === 'R') return list.filter((t) => t.party === 'R');
-    return list;
-  }, [politicians?.transactions, polFilter]);
+    const q = polQuery.trim().toLowerCase();
+    const list = (politicians?.transactions || []).filter((t) => {
+      if (polFilter === 'buy' && t.tx_type !== 'buy') return false;
+      if (polFilter === 'sell' && t.tx_type !== 'sell') return false;
+      if (polFilter === 'D' && t.party !== 'D') return false;
+      if (polFilter === 'R' && t.party !== 'R') return false;
+      if (polExtra === 'late' && !t.late_filing) return false;
+      if (polExtra === 'House' && t.chamber !== 'House') return false;
+      if (polExtra === 'Senate' && t.chamber !== 'Senate') return false;
+      if (q && !`${t.politician} ${t.state} ${t.chamber} ${t.committees.join(' ')} ${t.tx_date}`.toLowerCase().includes(q)) return false;
+      return true;
+    });
+    const getters: Record<PolSortKey, (tx: PoliticianTrade) => string | number | null | undefined> = {
+      tx_date: (tx) => tx.tx_date,
+      politician: (tx) => tx.politician,
+      tx_type: (tx) => tx.tx_type,
+      value_usd: (tx) => tx.value_usd,
+    };
+    return sortRows(list, getters[polSort.key], polSort.dir);
+  }, [politicians?.transactions, polFilter, polExtra, polQuery, polSort]);
 
   const backlogChartOption = useMemo<echarts.EChartsOption>(() => {
     const rows = ur.series || [];
@@ -184,37 +253,67 @@ export const EarningsBacklogSection: React.FC<Props> = ({ data, dark, onAskMetri
           </div>
 
           {insiders.transactions.length > 0 ? (
-            <div className="overflow-x-auto max-h-72 overflow-y-auto">
-              <table className="w-full text-xs">
-                <thead className="sticky top-0 bg-[var(--bg-card)]">
-                  <tr className="text-[10px] uppercase tracking-wider text-[var(--ink-muted)] border-b border-[var(--border-subtle)]">
-                    <th className="text-left py-2">Date</th>
-                    <th className="text-left py-2 px-2">Insider</th>
-                    <th className="text-center py-2 px-2">Type</th>
-                    <th className="text-right py-2 px-2">Price</th>
-                    <th className="text-right py-2 pl-2">Value</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[var(--border-subtle)] font-mono-num">
-                  {insiders.transactions.map((tx, idx) => (
-                    <tr key={idx}>
-                      <td className="py-2 text-[var(--ink-muted)]">{tx.date}</td>
-                      <td className="py-2 px-2 font-sans">
-                        <div className="font-medium text-[var(--ink-primary)] truncate max-w-[180px]">{tx.owner}</div>
-                        <div className="text-[10px] text-[var(--ink-muted)] truncate max-w-[180px]">{tx.title}</div>
-                      </td>
-                      <td className="py-2 px-2 text-center">
-                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${tx.code === 'P' ? 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300' : 'bg-rose-500/12 text-rose-700 dark:text-rose-300'}`}>
-                          {tx.type}
-                        </span>
-                      </td>
-                      <td className="py-2 px-2 text-right">{fmtPrice(tx.price)}</td>
-                      <td className="py-2 pl-2 text-right font-semibold">{fmtMoney(tx.value_usd, 1)}</td>
+            <>
+              <div className="flex items-center flex-wrap gap-2">
+                <TableSearchInput value={insQuery} onChange={setInsQuery} placeholder="Search insider or title…" className="w-44" />
+                <FilterPills
+                  options={[
+                    { key: 'all', label: 'All', count: insiders.transactions.length },
+                    { key: 'P', label: 'Buy (P)', count: insiders.transactions.filter((t) => t.code === 'P').length, tone: 'emerald' },
+                    { key: 'S', label: 'Sell (S)', count: insiders.transactions.filter((t) => t.code === 'S').length, tone: 'rose' },
+                  ]}
+                  value={insType}
+                  onChange={setInsType}
+                />
+                <select
+                  value={insMinVal}
+                  onChange={(e) => setInsMinVal(Number(e.target.value))}
+                  className="px-2 py-1 rounded-lg text-[11px] bg-[var(--bg-subtle)] border border-[var(--border-subtle)] text-[var(--ink-primary)] cursor-pointer"
+                >
+                  <option value={0}>Any Value</option>
+                  <option value={100000}>≥ $100K</option>
+                  <option value={1000000}>≥ $1M</option>
+                </select>
+                <span className="ml-auto text-[10px] font-mono-num text-[var(--ink-muted)]">
+                  {filteredInsiders.length}/{insiders.transactions.length}
+                </span>
+              </div>
+              <div className="overflow-x-auto max-h-72 overflow-y-auto">
+                <table className="w-full text-xs">
+                  <thead className="sticky top-0 bg-[var(--bg-card)]">
+                    <tr className="text-[10px] text-[var(--ink-muted)] border-b border-[var(--border-subtle)]">
+                      <SortableTh label="Date" sortKey="date" sort={insSort} onToggle={(k) => setInsSort((p) => toggleSort(p, k, 'desc'))} className="py-2" />
+                      <SortableTh label="Insider" sortKey="owner" sort={insSort} onToggle={(k) => setInsSort((p) => toggleSort(p, k, 'asc'))} className="py-2 px-2" />
+                      <SortableTh label="Type" sortKey="code" sort={insSort} onToggle={(k) => setInsSort((p) => toggleSort(p, k, 'asc'))} align="center" className="py-2 px-2" />
+                      <SortableTh label="Price" sortKey="price" sort={insSort} onToggle={(k) => setInsSort((p) => toggleSort(p, k, 'desc'))} align="right" className="py-2 px-2" />
+                      <SortableTh label="Value" sortKey="value_usd" sort={insSort} onToggle={(k) => setInsSort((p) => toggleSort(p, k, 'desc'))} align="right" className="py-2 pl-2" />
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                  </thead>
+                  <tbody className="divide-y divide-[var(--border-subtle)] font-mono-num">
+                    {filteredInsiders.length === 0 ? (
+                      <tr><td colSpan={5} className="py-4 text-center font-sans text-[var(--ink-muted)]">No Form 4 trades match filters.</td></tr>
+                    ) : (
+                      filteredInsiders.map((tx, idx) => (
+                        <tr key={idx}>
+                          <td className="py-2 text-[var(--ink-muted)]">{tx.date}</td>
+                          <td className="py-2 px-2 font-sans">
+                            <div className="font-medium text-[var(--ink-primary)] truncate max-w-[180px]">{tx.owner}</div>
+                            <div className="text-[10px] text-[var(--ink-muted)] truncate max-w-[180px]">{tx.title}</div>
+                          </td>
+                          <td className="py-2 px-2 text-center">
+                            <span className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${tx.code === 'P' ? 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300' : 'bg-rose-500/12 text-rose-700 dark:text-rose-300'}`}>
+                              {tx.type}
+                            </span>
+                          </td>
+                          <td className="py-2 px-2 text-right">{fmtPrice(tx.price)}</td>
+                          <td className="py-2 pl-2 text-right font-semibold">{fmtMoney(tx.value_usd, 1)}</td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </>
           ) : (
             <div className="text-xs text-[var(--ink-muted)] py-6">No open-market Form 4 purchases or sales in recent filings.</div>
           )}
@@ -234,8 +333,18 @@ export const EarningsBacklogSection: React.FC<Props> = ({ data, dark, onAskMetri
             </span>
           </div>
           <p className="text-[11px] text-[var(--ink-muted)]">Isolation Forest spikes (inspired by surpriver) flagging unusual institutional flow</p>
+          <FilterPills
+            options={[
+              { key: 'all', label: 'All', count: anomalies.anomalies.length },
+              { key: 'accumulation', label: 'Accum.', count: anomalies.anomalies.filter((a) => a.kind === 'accumulation').length, tone: 'sky' },
+              { key: 'distribution', label: 'Distrib.', count: anomalies.anomalies.filter((a) => a.kind === 'distribution').length, tone: 'amber' },
+              { key: 'volatility_shock', label: 'Vol Shock', count: anomalies.anomalies.filter((a) => a.kind === 'volatility_shock').length },
+            ]}
+            value={anomFilter}
+            onChange={setAnomFilter}
+          />
           <div className="space-y-2 max-h-64 overflow-y-auto">
-            {anomalies.anomalies.slice(0, 10).map((a, i) => (
+            {filteredAnomalies.map((a, i) => (
               <div key={i} className="subtle-surface px-3 py-2 flex items-center justify-between text-xs font-mono-num">
                 <div>
                   <span className="text-[var(--ink-primary)] font-semibold">{a.date}</span>
@@ -300,8 +409,23 @@ export const EarningsBacklogSection: React.FC<Props> = ({ data, dark, onAskMetri
                 {allMarketLoading && <div className="text-xs text-[var(--ink-muted)] py-2">Loading recent STOCK Act disclosures…</div>}
                 {allMarketError && <div className="text-xs text-rose-500 py-1">{allMarketError}</div>}
                 {!allMarketLoading && !allMarketError && allMarketTrades && (
-                  <div className="max-h-52 overflow-y-auto divide-y divide-[var(--border-subtle)] text-xs">
-                    {allMarketTrades.map((t, i) => (
+                  <>
+                    <div className="flex items-center flex-wrap gap-2">
+                      <TableSearchInput value={allMarketQuery} onChange={setAllMarketQuery} placeholder="Filter ticker or member…" className="w-44" />
+                      <FilterPills
+                        options={[
+                          { key: 'all', label: 'All' },
+                          { key: 'buy', label: 'Buys', tone: 'emerald' },
+                          { key: 'sell', label: 'Sells', tone: 'rose' },
+                          { key: 'D', label: 'Dem', tone: 'sky' },
+                          { key: 'R', label: 'Rep', tone: 'rose' },
+                        ]}
+                        value={allMarketFilter}
+                        onChange={setAllMarketFilter}
+                      />
+                    </div>
+                    <div className="max-h-52 overflow-y-auto divide-y divide-[var(--border-subtle)] text-xs">
+                      {filteredAllMarket.map((t, i) => (
                       <div key={t.tx_id ?? i} className="py-1.5 flex items-center justify-between gap-2">
                         <div className="min-w-0 flex items-center gap-2">
                           <button
@@ -333,7 +457,8 @@ export const EarningsBacklogSection: React.FC<Props> = ({ data, dark, onAskMetri
                         </div>
                       </div>
                     ))}
-                  </div>
+                    </div>
+                  </>
                 )}
               </div>
             )}
@@ -363,46 +488,61 @@ export const EarningsBacklogSection: React.FC<Props> = ({ data, dark, onAskMetri
               />
             </div>
 
-            <div className="flex items-center justify-between flex-wrap gap-2">
-              <div className="inline-flex rounded-lg bg-[var(--bg-subtle)] p-0.5 border border-[var(--border-subtle)] text-[11px]">
-                {([
-                  ['all', 'All'],
-                  ['buy', 'Buys'],
-                  ['sell', 'Sells'],
-                  ['D', 'Dem'],
-                  ['R', 'Rep'],
-                ] as [CongressFilter, string][]).map(([key, label]) => (
-                  <button
-                    key={key}
-                    type="button"
-                    onClick={() => setPolFilter(key)}
-                    className={`px-2.5 py-1 rounded-md cursor-pointer transition ${
-                      polFilter === key
-                        ? 'bg-[var(--bg-card)] text-[var(--ink-primary)] font-semibold shadow-sm'
-                        : 'text-[var(--ink-muted)] hover:text-[var(--ink-primary)]'
-                    }`}
-                  >
-                    {label}
-                  </button>
-                ))}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between flex-wrap gap-2">
+                <div className="inline-flex rounded-lg bg-[var(--bg-subtle)] p-0.5 border border-[var(--border-subtle)] text-[11px]">
+                  {([
+                    ['all', 'All'],
+                    ['buy', 'Buys'],
+                    ['sell', 'Sells'],
+                    ['D', 'Dem'],
+                    ['R', 'Rep'],
+                  ] as [CongressFilter, string][]).map(([key, label]) => (
+                    <button
+                      key={key}
+                      type="button"
+                      onClick={() => setPolFilter(key)}
+                      className={`px-2.5 py-1 rounded-md cursor-pointer transition ${
+                        polFilter === key
+                          ? 'bg-[var(--bg-card)] text-[var(--ink-primary)] font-semibold shadow-sm'
+                          : 'text-[var(--ink-muted)] hover:text-[var(--ink-primary)]'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+                {politicians.issuer_stats?.count_trades ? (
+                  <span className="text-[10px] font-mono-num text-[var(--ink-muted)]">
+                    Showing {filteredPolTrades.length} · All-time: {politicians.issuer_stats.count_trades} trades
+                  </span>
+                ) : null}
               </div>
-              {politicians.issuer_stats?.count_trades ? (
-                <span className="text-[10px] font-mono-num text-[var(--ink-muted)]">
-                  All-time: {politicians.issuer_stats.count_trades} trades · {politicians.issuer_stats.count_politicians} members
-                </span>
-              ) : null}
+              <div className="flex items-center flex-wrap gap-2">
+                <TableSearchInput value={polQuery} onChange={setPolQuery} placeholder="Search member, state, committee…" className="w-52" />
+                <FilterPills
+                  options={[
+                    { key: 'all', label: 'All Filings' },
+                    { key: 'late', label: 'Late >45d', tone: 'amber' },
+                    { key: 'House', label: 'House' },
+                    { key: 'Senate', label: 'Senate' },
+                  ]}
+                  value={polExtra}
+                  onChange={setPolExtra}
+                />
+              </div>
             </div>
 
             {filteredPolTrades.length > 0 ? (
               <div className="overflow-x-auto max-h-80 overflow-y-auto">
                 <table className="w-full text-xs">
                   <thead className="sticky top-0 bg-[var(--bg-card)] z-10">
-                    <tr className="text-[10px] uppercase tracking-wider text-[var(--ink-muted)] border-b border-[var(--border-subtle)]">
-                      <th className="text-left py-2">Trade Date</th>
-                      <th className="text-left py-2 px-2">Member / Committees</th>
-                      <th className="text-center py-2 px-2">Action</th>
-                      <th className="text-right py-2 px-2">Est. Bracket</th>
-                      <th className="text-right py-2 pl-2">PTR</th>
+                    <tr className="text-[10px] text-[var(--ink-muted)] border-b border-[var(--border-subtle)]">
+                      <SortableTh label="Trade Date" sortKey="tx_date" sort={polSort} onToggle={(k) => setPolSort((p) => toggleSort(p, k, 'desc'))} className="py-2" />
+                      <SortableTh label="Member / Committees" sortKey="politician" sort={polSort} onToggle={(k) => setPolSort((p) => toggleSort(p, k, 'asc'))} className="py-2 px-2" />
+                      <SortableTh label="Action" sortKey="tx_type" sort={polSort} onToggle={(k) => setPolSort((p) => toggleSort(p, k, 'asc'))} align="center" className="py-2 px-2" />
+                      <SortableTh label="Est. Bracket" sortKey="value_usd" sort={polSort} onToggle={(k) => setPolSort((p) => toggleSort(p, k, 'desc'))} align="right" className="py-2 px-2" />
+                      <th className="text-right py-2 pl-2 uppercase tracking-wider">PTR</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[var(--border-subtle)] font-mono-num">
