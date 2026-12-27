@@ -57,7 +57,7 @@ export const DisciplinePanel: React.FC<Props> = ({ data, config, onChange }) => 
             </h3>
           </div>
           <p className="text-xs text-[var(--ink-muted)]">
-            Saved privately in your browser. Checks whether your target return is already met and sizes trims to your loss limit.
+            Stored strictly in your own browser&apos;s <code className="font-mono-num">localStorage</code> — never uploaded, shared, or linked to any external account.
           </p>
         </div>
 

@@ -25,7 +25,7 @@ async def lifespan(app: FastAPI):
     yield
 
 
-app = FastAPI(title="ExitLens API", version="2.0.0", lifespan=lifespan)
+app = FastAPI(title="ExitLens API", version="2.1.0", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
@@ -39,7 +39,7 @@ app.add_middleware(
 @app.get("/api/health")
 def health():
     cache = get_cache()
-    return {"status": "ok", "version": "2.0.0", "macro_cached": cache.has_key(MACRO_CACHE_KEY)}
+    return {"status": "ok", "version": "2.1.0", "macro_cached": cache.has_key(MACRO_CACHE_KEY)}
 
 
 @app.get("/api/search")

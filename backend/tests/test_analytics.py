@@ -89,6 +89,17 @@ def test_analyze_net_v2_all_modules():
         if dec["filed_used"]:
             assert dec["filed_used"] <= dec["date"], f"LOOK-AHEAD LEAK: {dec['filed_used']} > {dec['date']}"
 
+    # Macro regime accuracy (FRED FEDFUNDS monthly-average EFFR standard, completed months)
+    rr = res["macro_analysis"]["rate_regimes"]
+    print("NET rate_regimes:", rr)
+    rising = next(r for r in rr if r["regime"].startswith("Rising"))
+    steady = next(r for r in rr if r["regime"].startswith("Steady"))
+    falling = next(r for r in rr if r["regime"].startswith("Falling"))
+    assert rising["vs_spx_median_pct"] is not None
+    assert rising["median_monthly_pct"] < 0
+    assert steady["median_monthly_pct"] > 0
+    assert falling["median_monthly_pct"] > 0
+
 
 def test_analyze_aapl_v2():
     res = analyze_ticker("AAPL", force_refresh=False)

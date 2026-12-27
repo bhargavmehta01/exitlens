@@ -841,11 +841,16 @@ def _compute_macro_analysis(
     macro_df = macro_df.sort_values("month").set_index("month")
     macro_df["spx_ret"] = macro_df["spx"].pct_change() * 100.0
     macro_df["d_10y"] = macro_df["us10y"].diff()
-    macro_df["d_effr"] = macro_df["effr"].diff()
-    macro_df["d_effr_3m"] = macro_df["effr"].diff(3)
+    effr_col = macro_df["effr_avg"].fillna(macro_df["effr"]) if "effr_avg" in macro_df.columns else macro_df["effr"]
+    macro_df["d_effr"] = effr_col.diff(1)
+    macro_df["d_effr_3m"] = effr_col.diff(3)
     macro_df["d_cpi"] = macro_df["cpi_yoy"].diff()
 
+    # Exclude incomplete current calendar month so medians & buckets reflect completed months only
+    cur_ym = datetime.now(timezone.utc).strftime("%Y-%m")
     joined = macro_df.join(stock_ret.rename("stock_ret"), how="inner").dropna(subset=["stock_ret", "spx_ret"]).copy()
+    joined = joined[joined.index < cur_ym]
+    joined["excess_ret"] = joined["stock_ret"] - joined["spx_ret"]
     reg_df = joined.dropna(subset=["stock_ret", "spx_ret", "d_10y", "d_cpi"])
     ols_result: dict[str, Any] = {
         "n_months": int(len(reg_df)),
@@ -906,27 +911,44 @@ def _compute_macro_analysis(
     }
 
     def _regime_stats(mask: pd.Series, label: str) -> dict[str, Any]:
-        vals = joined.loc[mask, "stock_ret"].dropna()
+        sub = joined.loc[mask].dropna(subset=["stock_ret"])
+        vals = sub["stock_ret"]
         n = int(len(vals))
         if n == 0:
-            return {"regime": label, "months": 0, "ann_return_pct": None, "median_monthly_pct": None, "win_rate_pct": None}
-        ann = ((1.0 + max(float(vals.mean()) / 100.0, -0.5)) ** 12 - 1.0) * 100.0
+            return {
+                "regime": label,
+                "months": 0,
+                "ann_return_pct": None,
+                "geom_ann_return_pct": None,
+                "median_monthly_pct": None,
+                "vs_spx_median_pct": None,
+                "win_rate_pct": None,
+            }
+        # Geometric compounded annualized return (omit for tiny <4 month samples)
+        geom_ann = None
+        if n >= 4:
+            compounded = float(np.prod(1.0 + np.clip(vals.to_numpy(dtype=float) / 100.0, -0.95, 5.0)))
+            geom_ann = round((compounded ** (12.0 / n) - 1.0) * 100.0, 1)
+        excess_vals = sub["excess_ret"].dropna()
+        vs_spx_med = round(float(excess_vals.median()), 1) if len(excess_vals) > 0 else None
         return {
             "regime": label,
             "months": n,
-            "ann_return_pct": round(ann, 1),
-            "median_monthly_pct": round(float(vals.median()), 2),
+            "ann_return_pct": geom_ann,
+            "geom_ann_return_pct": geom_ann,
+            "median_monthly_pct": round(float(vals.median()), 1),
+            "vs_spx_median_pct": vs_spx_med,
             "win_rate_pct": round(float((vals > 0).mean() * 100.0), 0),
         }
 
+    # Standard monthly-average EFFR buckets (±0.05 pp steady band, matching FRED FEDFUNDS convention)
+    d_effr = joined["d_effr"].dropna()
+    valid_effr = joined["d_effr"].notna()
     rate_regimes = [
-        _regime_stats(joined["d_effr_3m"].fillna(0) >= 0.15, "Rising Rates"),
-        _regime_stats((joined["d_effr_3m"].fillna(0).abs() < 0.15) & (joined["effr"].fillna(0) >= 3.5), "Peak / Higher-for-Longer"),
-        _regime_stats(joined["d_effr_3m"].fillna(0) <= -0.15, "Falling / Cutting Rates"),
+        _regime_stats(valid_effr & (joined["d_effr"] >= 0.05), "Rising (≥ +0.05 pp)"),
+        _regime_stats(valid_effr & (joined["d_effr"].abs() < 0.05), "Steady (< 0.05 pp)"),
+        _regime_stats(valid_effr & (joined["d_effr"] <= -0.05), "Falling (≤ -0.05 pp)"),
     ]
-    low_steady = _regime_stats((joined["d_effr_3m"].fillna(0).abs() < 0.15) & (joined["effr"].fillna(0) < 3.5), "Low / Steady Rates")
-    if low_steady["months"] > 0:
-        rate_regimes.append(low_steady)
 
     cpi_regimes = [
         _regime_stats(joined["cpi_yoy"] < 2.5, "Low (<2.5%)"),
@@ -975,12 +997,12 @@ def _compute_macro_analysis(
         patterns.append(
             f"Secondary Treasury Cushion: Cash ({rate_mechanics.get('cash_pct_of_assets'):.1f}% of assets) earns higher interest in elevated-rate regimes — helpful, though valuation multiples still govern equity volatility."
         )
-    valid_rate = [r for r in rate_regimes if r["months"] >= 3 and r["ann_return_pct"] is not None]
+    valid_rate = [r for r in rate_regimes if r["months"] >= 3 and r["median_monthly_pct"] is not None]
     if valid_rate:
-        best_r = max(valid_rate, key=lambda x: x["ann_return_pct"])
-        worst_r = min(valid_rate, key=lambda x: x["ann_return_pct"])
+        best_r = max(valid_rate, key=lambda x: x["median_monthly_pct"])
+        worst_r = min(valid_rate, key=lambda x: x["median_monthly_pct"])
         patterns.append(
-            f"Rate Regime Split: Best historical regime was '{best_r['regime']}' ({best_r['ann_return_pct']:+.1f}% ann.) vs '{worst_r['regime']}' ({worst_r['ann_return_pct']:+.1f}% ann.)."
+            f"Fed Funds Regime Split: Best median month in '{best_r['regime']}' ({best_r['median_monthly_pct']:+.1f}%/mo, {best_r['vs_spx_median_pct']:+.1f}% vs S&P 500) vs '{worst_r['regime']}' ({worst_r['median_monthly_pct']:+.1f}%/mo, {worst_r['vs_spx_median_pct']:+.1f}% vs S&P 500)."
         )
     if bcpi is not None and abs(bcpi) >= 0.5:
         patterns.append(
@@ -989,6 +1011,11 @@ def _compute_macro_analysis(
 
     return {
         "available": True,
+        "date_range": f"{joined.index[0]} to {joined.index[-1]}" if len(joined) else None,
+        "methodology_note": (
+            "Completed calendar months using monthly-average EFFR (FRED FEDFUNDS standard, ±0.05 pp steady band). "
+            "vs. S&P 500 is the median monthly return spread (pp). Geometric annualized return is omitted for buckets <4 months."
+        ),
         "snapshot": snap,
         "ols": ols_result,
         "correlations": correlations,
@@ -1392,13 +1419,14 @@ def _compute_dual_timing_and_lenses(
     macro_notes = []
     if macro_analysis.get("available"):
         snap = macro_analysis["snapshot"]
-        cur_reg = snap.get("rate_regime")
-        match_r = next((r for r in macro_analysis["rate_regimes"] if r["regime"] == cur_reg), None)
-        if match_r and match_r.get("ann_return_pct") is not None and match_r["months"] >= 3:
-            if match_r["ann_return_pct"] < -5:
-                macro_s += 20; macro_notes.append(f"'{cur_reg}' averaged {match_r['ann_return_pct']:+.1f}% ann.")
-            elif match_r["ann_return_pct"] > 20:
-                macro_s -= 14; macro_notes.append(f"'{cur_reg}' averaged {match_r['ann_return_pct']:+.1f}% ann.")
+        cur_reg = snap.get("rate_regime") or ""
+        prefix = cur_reg.split(" ")[0]
+        match_r = next((r for r in macro_analysis["rate_regimes"] if r["regime"].startswith(prefix)), None)
+        if match_r and match_r.get("median_monthly_pct") is not None and match_r["months"] >= 3:
+            if match_r["median_monthly_pct"] < -0.5:
+                macro_s += 18; macro_notes.append(f"'{match_r['regime']}' median {match_r['median_monthly_pct']:+.1f}%/mo ({match_r.get('vs_spx_median_pct', 0):+.1f}pp vs S&P).")
+            elif match_r["median_monthly_pct"] > 2.5:
+                macro_s -= 14; macro_notes.append(f"'{match_r['regime']}' median {match_r['median_monthly_pct']:+.1f}%/mo ({match_r.get('vs_spx_median_pct', 0):+.1f}pp vs S&P).")
         # ONLY apply cash-rate tailwind adjustment if cash >= 10% of total assets!
         if rm.get("cash_is_material") and rm.get("rate_cashflow_effect") == "tailwind" and (snap.get("effr") or 0) >= 3.5:
             macro_s -= 5
@@ -1463,7 +1491,7 @@ def _compute_dual_timing_and_lenses(
 def analyze_ticker(symbol: str, force_refresh: bool = False) -> dict[str, Any]:
     sym = symbol.upper().strip()
     cache = get_cache()
-    ck = f"analysis_v2_{sym}"
+    ck = f"analysis_v3_{sym}"
     if not force_refresh:
         cached = cache.get(ck)
         if cached:

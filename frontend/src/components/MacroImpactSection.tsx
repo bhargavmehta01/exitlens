@@ -35,13 +35,14 @@ export const MacroImpactSection: React.FC<Props> = ({ data, dark }) => {
         textStyle: { color: dark ? '#f1f5f9' : '#1e293b', fontSize: 12 },
         formatter: (params: unknown) => {
           const list = Array.isArray(params) ? params : [params];
-          const p = list[0] as { name: string; value: number; dataIndex: number };
+          const p = list[0] as { dataIndex: number };
           const row = activeRegimes[p.dataIndex];
           if (!row) return '';
-          return `<div><b>${row.regime}</b><br/>Annualized Return: <b>${fmtPct(row.ann_return_pct)}</b><br/>Median Month: ${fmtPct(row.median_monthly_pct)}<br/>Win Rate: ${row.win_rate_pct ?? '—'}% (${row.months} mo)</div>`;
+          return `<div><b>${row.regime}</b> (${row.months} mo)<br/>Median Month: <b>${fmtPct(row.median_monthly_pct)}</b><br/>vs. S&amp;P 500 (med): <b>${fmtPct(row.vs_spx_median_pct)}</b><br/>Geom. Ann.: ${fmtPct(row.geom_ann_return_pct)} · Win Rate: ${row.win_rate_pct ?? '—'}%</div>`;
         },
       },
-      grid: { left: 54, right: 20, top: 24, bottom: 42 },
+      legend: { top: 0, textStyle: { color: textColor, fontSize: 11 } },
+      grid: { left: 48, right: 20, top: 34, bottom: 42 },
       xAxis: {
         type: 'category',
         data: activeRegimes.map((r) => r.regime),
@@ -55,24 +56,37 @@ export const MacroImpactSection: React.FC<Props> = ({ data, dark }) => {
       },
       series: [
         {
-          name: 'Annualized Return %',
+          name: 'Median Monthly %',
           type: 'bar',
-          barMaxWidth: 52,
+          barMaxWidth: 38,
           data: activeRegimes.map((r) => ({
-            value: r.ann_return_pct ?? 0,
+            value: r.median_monthly_pct ?? 0,
             itemStyle: {
-              color: (r.ann_return_pct ?? 0) >= 0 ? '#10b981' : '#e11d48',
-              borderRadius: (r.ann_return_pct ?? 0) >= 0 ? [6, 6, 0, 0] : [0, 0, 6, 6],
+              color: (r.median_monthly_pct ?? 0) >= 0 ? '#10b981' : '#e11d48',
+              borderRadius: (r.median_monthly_pct ?? 0) >= 0 ? [5, 5, 0, 0] : [0, 0, 5, 5],
             },
           })),
           label: {
             show: true,
             position: 'top',
-            formatter: (p: { value?: unknown }) => (typeof p.value === 'number' ? `${p.value > 0 ? '+' : ''}${p.value.toFixed(0)}%` : ''),
+            formatter: (p: { value?: unknown }) => (typeof p.value === 'number' ? `${p.value > 0 ? '+' : ''}${p.value.toFixed(1)}%` : ''),
             color: textColor,
-            fontSize: 11,
+            fontSize: 10,
             fontFamily: 'JetBrains Mono',
           },
+        },
+        {
+          name: 'vs. S&P 500 (pp)',
+          type: 'bar',
+          barMaxWidth: 38,
+          data: activeRegimes.map((r) => ({
+            value: r.vs_spx_median_pct ?? 0,
+            itemStyle: {
+              color: '#c69749',
+              opacity: 0.85,
+              borderRadius: (r.vs_spx_median_pct ?? 0) >= 0 ? [5, 5, 0, 0] : [0, 0, 5, 5],
+            },
+          })),
         },
       ],
     };
@@ -180,7 +194,9 @@ export const MacroImpactSection: React.FC<Props> = ({ data, dark }) => {
           <div className="flex items-center justify-between flex-wrap gap-2 mb-3">
             <div>
               <h3 className="font-serif-display text-2xl text-[var(--ink-primary)]">Performance by Macro Regime</h3>
-              <p className="text-xs text-[var(--ink-muted)]">5Y historical annualized returns &amp; win rate across regimes</p>
+              <p className="text-xs text-[var(--ink-muted)]">
+                Median monthly returns &amp; S&amp;P 500 excess {ma.date_range ? `· ${ma.date_range}` : ''}
+              </p>
             </div>
             <div className="inline-flex rounded-lg bg-[var(--bg-subtle)] p-0.5 border border-[var(--border-subtle)] text-xs">
               {([
@@ -209,8 +225,9 @@ export const MacroImpactSection: React.FC<Props> = ({ data, dark }) => {
                 <tr className="text-[10px] uppercase tracking-wider text-[var(--ink-muted)] border-b border-[var(--border-subtle)]">
                   <th className="text-left py-2 pr-2">Regime</th>
                   <th className="text-right py-2 px-2">Months</th>
-                  <th className="text-right py-2 px-2">Ann. Return</th>
                   <th className="text-right py-2 px-2">Median Mo</th>
+                  <th className="text-right py-2 px-2">vs. S&amp;P 500</th>
+                  <th className="text-right py-2 px-2">Geom. Ann.</th>
                   <th className="text-right py-2 pl-2">Win Rate</th>
                 </tr>
               </thead>
@@ -219,13 +236,17 @@ export const MacroImpactSection: React.FC<Props> = ({ data, dark }) => {
                   <tr key={r.regime} className="border-b last:border-b-0 border-[var(--border-subtle)]">
                     <td className="py-2 pr-2 font-medium text-[var(--ink-primary)]">{r.regime}</td>
                     <td className="py-2 px-2 text-right font-mono-num text-[var(--ink-muted)]">{r.months}</td>
-                    <td className={`py-2 px-2 text-right font-mono-num font-semibold ${clsTone(r.ann_return_pct)}`}>{fmtPct(r.ann_return_pct)}</td>
-                    <td className={`py-2 px-2 text-right font-mono-num ${clsTone(r.median_monthly_pct)}`}>{fmtPct(r.median_monthly_pct)}</td>
+                    <td className={`py-2 px-2 text-right font-mono-num font-semibold ${clsTone(r.median_monthly_pct)}`}>{fmtPct(r.median_monthly_pct)}</td>
+                    <td className={`py-2 px-2 text-right font-mono-num ${clsTone(r.vs_spx_median_pct)}`}>{fmtPct(r.vs_spx_median_pct)}</td>
+                    <td className={`py-2 px-2 text-right font-mono-num ${clsTone(r.geom_ann_return_pct)}`}>{fmtPct(r.geom_ann_return_pct)}</td>
                     <td className="py-2 pl-2 text-right font-mono-num text-[var(--ink-primary)]">{r.win_rate_pct !== null ? `${r.win_rate_pct.toFixed(0)}%` : '—'}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
+            {ma.methodology_note && (
+              <p className="text-[10px] text-[var(--ink-muted)] mt-2.5 leading-relaxed">{ma.methodology_note}</p>
+            )}
           </div>
         </div>
 

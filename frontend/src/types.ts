@@ -79,7 +79,9 @@ export interface RegimeRow {
   regime: string;
   months: number;
   ann_return_pct: number | null;
+  geom_ann_return_pct?: number | null;
   median_monthly_pct: number | null;
+  vs_spx_median_pct?: number | null;
   win_rate_pct: number | null;
 }
 
@@ -455,6 +457,8 @@ export interface AnalysisResponse {
   };
   macro_analysis: {
     available: boolean;
+    date_range?: string | null;
+    methodology_note?: string | null;
     snapshot?: {
       effr: number | null;
       effr_3m_chg: number | null;

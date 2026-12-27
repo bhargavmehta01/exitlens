@@ -13,7 +13,7 @@ from app.services.cache import get_cache
 
 logger = logging.getLogger(__name__)
 
-MACRO_CACHE_KEY = "macro_bundle_v1"
+MACRO_CACHE_KEY = "macro_bundle_v2"
 MACRO_TTL_SECONDS = 12 * 3600
 
 NYFED_EFFR_URL = "https://markets.newyorkfed.org/api/rates/unsecured/effr/search.json?startDate=2018-01-01"
@@ -137,6 +137,16 @@ def _to_monthly_last(series: list[dict[str, Any]]) -> dict[str, float]:
     return monthly
 
 
+def _to_monthly_avg(series: list[dict[str, Any]]) -> dict[str, float]:
+    buckets: dict[str, list[float]] = {}
+    for pt in series:
+        d = pt.get("date")
+        v = pt.get("value")
+        if d and v is not None:
+            buckets.setdefault(d[:7], []).append(float(v))
+    return {ym: round(sum(vals) / len(vals), 4) for ym, vals in buckets.items() if vals}
+
+
 def _derive_milestones(
     effr_daily: list[dict[str, Any]],
     cpi_yoy: list[dict[str, Any]],
@@ -238,6 +248,7 @@ def get_macro_bundle(force_refresh: bool = False) -> dict[str, Any]:
 
     # Build monthly aligned dict
     effr_m = _to_monthly_last(effr)
+    effr_avg_m = _to_monthly_avg(effr)
     tnx_m = _to_monthly_last(tnx)
     irx_m = _to_monthly_last(irx)
     vix_m = _to_monthly_last(vix)
@@ -252,6 +263,7 @@ def get_macro_bundle(force_refresh: bool = False) -> dict[str, Any]:
     last_core = None
     last_unemp = None
     last_effr = None
+    last_effr_avg = None
     for ym in all_months:
         if ym < "2019-01":
             continue
@@ -263,10 +275,13 @@ def get_macro_bundle(force_refresh: bool = False) -> dict[str, Any]:
             last_unemp = unemp_m[ym]
         if ym in effr_m:
             last_effr = effr_m[ym]
+        if ym in effr_avg_m:
+            last_effr_avg = effr_avg_m[ym]
         monthly.append(
             {
                 "month": ym,
                 "effr": last_effr,
+                "effr_avg": last_effr_avg,
                 "us10y": tnx_m.get(ym),
                 "us3m": irx_m.get(ym),
                 "cpi_yoy": last_cpi,
@@ -300,15 +315,20 @@ def get_macro_bundle(force_refresh: bool = False) -> dict[str, Any]:
     us10y_3m_chg = _delta_months(monthly, "us10y", 3)
     us10y_12m_chg = _delta_months(monthly, "us10y", 12)
 
-    # Determine current macro regime labels
-    if effr_3m_chg is not None and effr_3m_chg >= 0.15:
-        rate_regime = "Rising Rates"
-    elif effr_3m_chg is not None and effr_3m_chg <= -0.15:
-        rate_regime = "Falling / Cutting Rates"
-    elif (latest_effr or 0) >= 3.5:
-        rate_regime = "Peak / Higher-for-Longer"
+    # Determine current macro regime cleanly using completed-month 1M change in monthly-average EFFR (FRED FEDFUNDS standard)
+    cur_ym = datetime.now(timezone.utc).strftime("%Y-%m")
+    completed_monthly = [m for m in monthly if m["month"] < cur_ym and m.get("effr_avg") is not None]
+    effr_avg_1m_chg = (
+        round(completed_monthly[-1]["effr_avg"] - completed_monthly[-2]["effr_avg"], 2)
+        if len(completed_monthly) >= 2
+        else None
+    )
+    if effr_avg_1m_chg is not None and effr_avg_1m_chg >= 0.05:
+        rate_regime = "Rising (≥ +0.05 pp)"
+    elif effr_avg_1m_chg is not None and effr_avg_1m_chg <= -0.05:
+        rate_regime = "Falling (≤ -0.05 pp)"
     else:
-        rate_regime = "Low / Steady Rates"
+        rate_regime = "Steady (< 0.05 pp)"
 
     if latest_cpi is None:
         cpi_regime = "Unknown"
