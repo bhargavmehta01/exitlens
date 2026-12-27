@@ -1,13 +1,15 @@
 import React, { useMemo, useState } from 'react';
 import type * as echarts from 'echarts';
-import { Banknote, Building2, ExternalLink, FileText, Shield, ShieldAlert, TrendingUp } from 'lucide-react';
+import { Banknote, Building2, ExternalLink, FileText, GitCompare, Shield, ShieldAlert, TrendingUp } from 'lucide-react';
 import type { AnalysisResponse } from '../types';
 import { EChartBox } from './EChartBox';
+import { InfoTip } from './InfoTip';
 import { clsTone, fmtMoney, fmtPct } from '../utils/format';
 
 interface Props {
   data: AnalysisResponse;
   dark: boolean;
+  onAskMetric?: (id: string) => void;
 }
 
 type ExcerptCat = 'order_book_rpo' | 'customer_exposure' | 'procurement_costs' | 'debt_and_convertibles';
@@ -19,7 +21,7 @@ const EXCERPT_LABELS: Record<ExcerptCat, string> = {
   debt_and_convertibles: 'Convertibles & Debt',
 };
 
-export const BusinessModelSection: React.FC<Props> = ({ data, dark }) => {
+export const BusinessModelSection: React.FC<Props> = ({ data, dark, onAskMetric }) => {
   const [cashTab, setCashTab] = useState<'interest' | 'balance'>('interest');
   const [excerptTab, setExcerptTab] = useState<ExcerptCat>('order_book_rpo');
   const { business_model: bm, peer_pulse: pp, high_52w_synthesis: h52 } = data;
@@ -175,6 +177,7 @@ export const BusinessModelSection: React.FC<Props> = ({ data, dark }) => {
               <TrendingUp className="w-4 h-4 text-[var(--accent-gold)]" />
               <h3 className="font-serif-display text-2xl sm:text-3xl text-[var(--ink-primary)]">
                 Procurement Cost &amp; Margin Advantage vs Competitors
+                <InfoTip id="cogs_pct" symbol={data.symbol} onAsk={onAskMetric} />
               </h3>
             </div>
             <p className="text-xs text-[var(--ink-muted)] mt-0.5">{moat.cost_summary}</p>
@@ -312,6 +315,55 @@ export const BusinessModelSection: React.FC<Props> = ({ data, dark }) => {
         </div>
       )}
 
+      {/* Quarter-over-Quarter 10-Q/10-K Risk & Tone Redline Diff (edgartools-inspired) */}
+      {bm.filing_diff?.available && (
+        <div className="card-surface p-5 sm:p-6 space-y-4">
+          <div className="flex items-start justify-between flex-wrap gap-2">
+            <div>
+              <div className="flex items-center gap-2">
+                <GitCompare className="w-4 h-4 text-[var(--accent-gold)]" />
+                <h3 className="font-serif-display text-2xl text-[var(--ink-primary)]">
+                  QoQ SEC Filing Risk &amp; Tone Diff
+                  <InfoTip id="filing_diff" symbol={data.symbol} onAsk={onAskMetric} />
+                </h3>
+              </div>
+              <p className="text-xs text-[var(--ink-muted)] mt-0.5">
+                Comparing {bm.filing_diff.latest_form} ({bm.filing_diff.latest_date}) vs {bm.filing_diff.prior_form} ({bm.filing_diff.prior_date})
+              </p>
+            </div>
+            <div className="flex gap-3 text-xs">
+              {bm.filing_diff.latest_url && <a href={bm.filing_diff.latest_url} target="_blank" rel="noreferrer" className="text-[var(--accent-gold)] hover:underline">Latest ↗</a>}
+              {bm.filing_diff.prior_url && <a href={bm.filing_diff.prior_url} target="_blank" rel="noreferrer" className="text-[var(--ink-muted)] hover:underline">Prior ↗</a>}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs font-mono-num">
+            {(bm.filing_diff.keyword_shifts || []).map((ks) => (
+              <div key={ks.topic} className="subtle-surface p-3">
+                <div className="text-[10px] font-sans text-[var(--ink-muted)] truncate">{ks.topic}</div>
+                <div className="mt-1 flex items-baseline justify-between">
+                  <span className="text-sm font-semibold text-[var(--ink-primary)]">{ks.latest}</span>
+                  <span className={`text-[11px] font-semibold ${ks.delta > 0 ? 'text-amber-600 dark:text-amber-400' : ks.delta < 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-[var(--ink-muted)]'}`}>
+                    {ks.delta > 0 ? `+${ks.delta}` : ks.delta} vs prior
+                  </span>
+                </div>
+              </div>
+            ))}
+          </div>
+
+          {(bm.filing_diff.new_sentences || []).length > 0 && (
+            <div className="space-y-2">
+              <div className="text-[10px] uppercase tracking-wider font-semibold text-[var(--ink-muted)]">Newly Added Watch-List Sentences</div>
+              {bm.filing_diff.new_sentences!.map((s, i) => (
+                <blockquote key={i} className="subtle-surface p-3 text-xs leading-relaxed text-[var(--ink-muted)] border-l-2 border-l-amber-500">
+                  “{s}”
+                </blockquote>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Secondary Treasury Cash & Interest-Rate Mechanics (GATED by <10% of Total Assets!) */}
       <div className={`card-surface p-5 sm:p-6 space-y-3 ${!rm.cash_is_material ? 'opacity-85' : ''}`}>
         <div className="flex items-start justify-between gap-2 flex-wrap">
@@ -320,6 +372,7 @@ export const BusinessModelSection: React.FC<Props> = ({ data, dark }) => {
               <Banknote className="w-4 h-4 text-[var(--accent-gold)]" />
               <h3 className="font-serif-display text-2xl text-[var(--ink-primary)]">
                 Treasury Cash &amp; Rate Mechanics
+                <InfoTip id="cash_gate" symbol={data.symbol} onAsk={onAskMetric} />
               </h3>
               <span className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border ${
                 rm.cash_is_material

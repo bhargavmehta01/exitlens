@@ -3,6 +3,7 @@ import type * as echarts from 'echarts';
 import { Calculator, Sliders } from 'lucide-react';
 import type { AnalysisResponse } from '../types';
 import { EChartBox } from './EChartBox';
+import { InfoTip } from './InfoTip';
 import { clsTone, fmtMoney, fmtPct, fmtPrice } from '../utils/format';
 
 interface Props {
@@ -154,7 +155,10 @@ export const WhatIfLabSection: React.FC<Props> = ({ data, dark }) => {
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <Sliders className="w-4 h-4 text-[var(--accent-gold)]" />
-              <h3 className="font-serif-display text-2xl text-[var(--ink-primary)]">Reverse DCF &amp; Growth Lab</h3>
+              <h3 className="font-serif-display text-2xl text-[var(--ink-primary)]">
+                Reverse DCF &amp; Growth Lab
+                <InfoTip id="reverse_dcf" symbol={data.symbol} />
+              </h3>
             </div>
           </div>
 
@@ -276,7 +280,10 @@ export const WhatIfLabSection: React.FC<Props> = ({ data, dark }) => {
       {/* 3. Staged Exit & Tax Drag Simulator */}
       <div className="card-surface p-5 sm:p-6 space-y-4">
         <div>
-          <h3 className="font-serif-display text-2xl text-[var(--ink-primary)]">Short-Term vs Long-Term Tax Drag Calculator</h3>
+          <h3 className="font-serif-display text-2xl text-[var(--ink-primary)]">
+            Short-Term vs Long-Term Tax Drag Calculator
+            <InfoTip id="ltcg" symbol={data.symbol} />
+          </h3>
           <p className="text-xs text-[var(--ink-muted)]">
             How much stock drop can you tolerate while waiting for the 1-year Long-Term Capital Gains rate?
           </p>

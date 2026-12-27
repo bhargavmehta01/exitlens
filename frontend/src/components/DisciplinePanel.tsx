@@ -2,14 +2,17 @@ import React from 'react';
 import { AlertTriangle, CheckCircle2, Shield, Target } from 'lucide-react';
 import type { AnalysisResponse, DisciplineConfig } from '../types';
 import { clsTone, fmtMoney, fmtPct, fmtPrice } from '../utils/format';
+import { InfoTip } from './InfoTip';
 
 interface Props {
   data: AnalysisResponse;
   config: DisciplineConfig;
   onChange: (next: DisciplineConfig) => void;
+  schwabMatch?: { held: boolean; shares?: number; avg_cost?: number | null; accounts?: string[] } | null;
+  onAskMetric?: (id: string) => void;
 }
 
-export const DisciplinePanel: React.FC<Props> = ({ data, config, onChange }) => {
+export const DisciplinePanel: React.FC<Props> = ({ data, config, onChange, schwabMatch, onAskMetric }) => {
   const price = data.quote.price;
   const shares = parseFloat(config.shares) || 0;
   const cost = parseFloat(config.costBasis) || 0;
@@ -59,6 +62,21 @@ export const DisciplinePanel: React.FC<Props> = ({ data, config, onChange }) => 
           <p className="text-xs text-[var(--ink-muted)]">
             Stored strictly in your own browser&apos;s <code className="font-mono-num">localStorage</code> — never uploaded, shared, or linked to any external account.
           </p>
+          {schwabMatch?.held && (
+            <button
+              type="button"
+              onClick={() =>
+                onChange({
+                  ...config,
+                  shares: String(schwabMatch.shares ?? config.shares),
+                  costBasis: schwabMatch.avg_cost != null ? String(schwabMatch.avg_cost) : config.costBasis,
+                })
+              }
+              className="mt-1.5 inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 cursor-pointer"
+            >
+              Pull from My Schwab ({schwabMatch.shares} sh @ {schwabMatch.avg_cost ? `$${schwabMatch.avg_cost}` : '—'})
+            </button>
+          )}
         </div>
 
         <div className="inline-flex rounded-lg bg-[var(--bg-subtle)] p-0.5 border border-[var(--border-subtle)] text-xs">
@@ -177,6 +195,7 @@ export const DisciplinePanel: React.FC<Props> = ({ data, config, onChange }) => 
           <div className="font-semibold flex items-center gap-1.5 text-[var(--ink-primary)]">
             <Shield className="w-4 h-4 text-indigo-500" />
             {stressTrimPct > 0 ? `Trim ~${stressTrimPct}% to Fit Loss Limit` : 'Downside Stress Budget'}
+            <InfoTip id="stress_10pct" symbol={data.symbol} onAsk={onAskMetric} />
           </div>
           <div className="mt-1 font-mono-num">
             Worst 10% 20D drop: <strong>-{stress20.toFixed(1)}%</strong>
@@ -194,7 +213,7 @@ export const DisciplinePanel: React.FC<Props> = ({ data, config, onChange }) => 
         {/* ATR Trailing Stop & Tax Window */}
         <div className="subtle-surface p-3 text-[var(--ink-muted)]">
           <div className="font-semibold text-[var(--ink-primary)] flex items-center justify-between">
-            <span>ATR Stop ({config.riskAppetite})</span>
+            <span className="inline-flex items-center">ATR Stop ({config.riskAppetite})<InfoTip id="atr_stop" symbol={data.symbol} onAsk={onAskMetric} /></span>
             <span className="font-mono-num text-sm">{activeAtrStop ? fmtPrice(activeAtrStop) : '—'}</span>
           </div>
           <div className="mt-1 text-[11px]">

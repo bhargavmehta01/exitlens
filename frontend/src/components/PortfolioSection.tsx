@@ -1,0 +1,345 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import type * as echarts from 'echarts';
+import { AlertTriangle, CheckCircle2, Link2, RefreshCw, ShieldCheck, Trash2, Upload } from 'lucide-react';
+import {
+  deletePortfolioAccount,
+  deleteSchwabConnection,
+  fetchPortfolio,
+  fetchSchwabStatus,
+  importSchwabCsv,
+  startSchwabConnect,
+  syncSchwabConnection,
+} from '../api';
+import type { PortfolioDashboard, SchwabStatus } from '../types';
+import { EChartBox } from './EChartBox';
+import { InfoTip } from './InfoTip';
+import { clsTone, fmtMoney, fmtPct, fmtPrice } from '../utils/format';
+
+interface Props {
+  dark: boolean;
+  onSelectSymbol: (sym: string) => void;
+  onAskMetric: (id: string) => void;
+}
+
+export const PortfolioSection: React.FC<Props> = ({ dark, onSelectSymbol, onAskMetric }) => {
+  const [pf, setPf] = useState<PortfolioDashboard | null>(null);
+  const [schwab, setSchwab] = useState<SchwabStatus | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [msg, setMsg] = useState<string | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [ownerLabel, setOwnerLabel] = useState('Mine');
+  const [acctName, setAcctName] = useState('Schwab Positions');
+  const [schwabLabel, setSchwabLabel] = useState('Bhargav Schwab');
+  const [schwabOwner, setSchwabOwner] = useState('Mine');
+  const fileRef = useRef<HTMLInputElement | null>(null);
+
+  const textColor = dark ? '#94a3b8' : '#64748b';
+  const gridColor = dark ? 'rgba(148,163,184,0.12)' : 'rgba(30,41,59,0.08)';
+
+  const reload = async () => {
+    setLoading(true);
+    try {
+      const [p, s] = await Promise.all([fetchPortfolio(), fetchSchwabStatus()]);
+      setPf(p);
+      setSchwab(s);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Failed to load portfolio.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    reload();
+  }, []);
+
+  const handleCsv = async (file: File) => {
+    setMsg(null); setErr(null);
+    try {
+      const res = await importSchwabCsv(file, acctName, ownerLabel);
+      setMsg(`Imported ${res.total_positions} positions across ${res.accounts_imported.length} account(s).`);
+      await reload();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'CSV import failed.');
+    }
+  };
+
+  const handleSchwabConnect = async () => {
+    setMsg(null); setErr(null);
+    try {
+      const url = await startSchwabConnect(schwabLabel, schwabOwner);
+      window.location.href = url;
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Schwab OAuth failed.');
+    }
+  };
+
+  const handleSchwabSync = async (id: number) => {
+    setMsg(null); setErr(null);
+    try {
+      const r = await syncSchwabConnection(id);
+      setMsg(`Synced ${r.synced_accounts.length} Schwab account(s).`);
+      await reload();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Sync failed.');
+    }
+  };
+
+  const sectorOption = useMemo<echarts.EChartsOption>(() => {
+    const sw = pf?.sector_weights || [];
+    return {
+      backgroundColor: 'transparent',
+      tooltip: { trigger: 'item', valueFormatter: (v) => (typeof v === 'number' ? fmtMoney(v) : '—') },
+      series: [
+        {
+          type: 'pie',
+          radius: ['46%', '72%'],
+          data: sw.map((x) => ({ name: x.sector, value: x.value })),
+          label: { color: textColor, fontSize: 11, formatter: '{b}\n{d}%' },
+        },
+      ],
+    };
+  }, [pf?.sector_weights, textColor]);
+
+  const optOption = useMemo<echarts.EChartsOption>(() => {
+    const alloc = pf?.optimizer?.allocation || [];
+    return {
+      backgroundColor: 'transparent',
+      tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
+      legend: { top: 0, textStyle: { color: textColor, fontSize: 11 } },
+      grid: { left: 48, right: 16, top: 34, bottom: 28 },
+      xAxis: { type: 'category', data: alloc.map((a) => a.symbol), axisLabel: { color: textColor, fontSize: 10 }, axisLine: { lineStyle: { color: gridColor } } },
+      yAxis: { type: 'value', axisLabel: { color: textColor, fontSize: 10, formatter: '{value}%' }, splitLine: { lineStyle: { color: gridColor } } },
+      series: [
+        { name: 'Current %', type: 'bar', data: alloc.map((a) => a.current_pct), itemStyle: { color: dark ? '#475569' : '#1e293b', borderRadius: [4, 4, 0, 0] } },
+        { name: 'Optimal % (Max Sharpe)', type: 'bar', data: alloc.map((a) => a.optimal_pct), itemStyle: { color: '#10b981', borderRadius: [4, 4, 0, 0] } },
+      ],
+    };
+  }, [pf?.optimizer, dark, textColor, gridColor]);
+
+  if (loading && !pf) {
+    return <div className="card-surface p-8 text-center text-xs text-[var(--ink-muted)] font-mono-num">Loading your private portfolio &amp; live ExitLens scores…</div>;
+  }
+
+  return (
+    <section className="space-y-6">
+      <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-2">
+        <div>
+          <span className="text-[11px] uppercase tracking-[0.14em] text-emerald-600 dark:text-emerald-400 font-semibold inline-flex items-center gap-1">
+            <ShieldCheck className="w-3.5 h-3.5" /> Private · Only Visible to Your Account
+          </span>
+          <h2 className="font-serif-display text-3xl text-[var(--ink-primary)] mt-0.5">
+            My Household Portfolio (Schwab 3-Account Hub)
+          </h2>
+        </div>
+        <button onClick={reload} className="px-3 py-1.5 rounded-lg text-xs border border-[var(--border-subtle)] bg-[var(--bg-card)] inline-flex items-center gap-1.5 cursor-pointer self-start">
+          <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} /> Refresh
+        </button>
+      </div>
+
+      {msg && <div className="rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-4 py-2.5 text-xs text-emerald-800 dark:text-emerald-200 flex items-center gap-2"><CheckCircle2 className="w-4 h-4" />{msg}</div>}
+      {err && <div className="rounded-xl border border-rose-500/35 bg-rose-500/10 px-4 py-2.5 text-xs text-rose-700 dark:text-rose-300 flex items-center gap-2"><AlertTriangle className="w-4 h-4" />{err}</div>}
+
+      {/* Summary Cards */}
+      {pf && (
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+          <Stat label="Total Value" value={fmtMoney(pf.summary.total_value)} />
+          <Stat label="Unrealized P&L" value={fmtMoney(pf.summary.unrealized_pl)} sub={fmtPct(pf.summary.unrealized_pl_pct)} tone={clsTone(pf.summary.unrealized_pl)} />
+          <Stat label="Cash Reserve" value={fmtMoney(pf.summary.cash_value)} sub={`${pf.summary.cash_pct}% of total`} />
+          <Stat label="Top-3 Concentration" value={`${pf.summary.top3_pct}%`} sub={`Top-1: ${pf.summary.top1_pct}%`} />
+          <Stat label="Portfolio Vol / Sharpe" value={pf.optimizer.available ? `${pf.optimizer.portfolio_vol_pct}% / ${pf.optimizer.portfolio_sharpe}` : '—'} />
+          <Stat label="Imminent Earnings" value={`${pf.summary.imminent_earnings_count}`} sub="holdings ≤35d" />
+        </div>
+      )}
+
+      {/* Import / Connect Cards: Schwab CSV + Official OAuth2 API */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+        {/* Instant Schwab CSV Import */}
+        <div className="card-surface p-5 space-y-3">
+          <div className="flex items-center gap-2">
+            <Upload className="w-4 h-4 text-[var(--accent-gold)]" />
+            <h3 className="font-serif-display text-2xl text-[var(--ink-primary)]">Schwab Positions CSV (Instant)</h3>
+          </div>
+          <p className="text-xs text-[var(--ink-muted)]">
+            Works immediately today with single-account or multi-account <strong>&ldquo;All Accounts&rdquo;</strong> CSV exports from Schwab.com → Accounts → Positions → Export.
+          </p>
+          <div className="grid grid-cols-2 gap-2.5 text-xs">
+            <input value={acctName} onChange={(e) => setAcctName(e.target.value)} placeholder="Account label" className="px-3 py-1.5 rounded-lg bg-[var(--bg-subtle)] border border-[var(--border-subtle)] text-[var(--ink-primary)]" />
+            <select value={ownerLabel} onChange={(e) => setOwnerLabel(e.target.value)} className="px-3 py-1.5 rounded-lg bg-[var(--bg-subtle)] border border-[var(--border-subtle)] text-[var(--ink-primary)]">
+              <option value="Mine">Mine</option>
+              <option value="Wife">Wife</option>
+              <option value="Joint">Joint</option>
+              <option value="Family">Family (All)</option>
+            </select>
+          </div>
+          <input ref={fileRef} type="file" accept=".csv,text/csv" className="hidden" onChange={(e) => e.target.files?.[0] && handleCsv(e.target.files[0])} />
+          <button onClick={() => fileRef.current?.click()} className="w-full py-2.5 rounded-xl text-xs font-semibold bg-slate-900 text-amber-100 hover:bg-slate-800 cursor-pointer inline-flex items-center justify-center gap-1.5">
+            <Upload className="w-3.5 h-3.5" /> Upload Schwab CSV
+          </button>
+        </div>
+
+        {/* Official Schwab Trader API OAuth2 */}
+        <div className="card-surface p-5 space-y-3">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <Link2 className="w-4 h-4 text-[var(--accent-gold)]" />
+              <h3 className="font-serif-display text-2xl text-[var(--ink-primary)]">Official Schwab API (Live Sync)</h3>
+            </div>
+            <span className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border ${schwab?.configured ? 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 border-emerald-500/30' : 'bg-amber-500/12 text-amber-800 dark:text-amber-300 border-amber-500/30'}`}>
+              {schwab?.configured ? 'Ready' : 'Keys Needed'}
+            </span>
+          </div>
+
+          {schwab?.configured ? (
+            <>
+              <p className="text-xs text-[var(--ink-muted)]">
+                Add both your login and your wife&apos;s login separately to sync all 3 accounts automatically (Schwab requires 1-click re-auth every 7 days).
+              </p>
+              <div className="grid grid-cols-2 gap-2.5 text-xs">
+                <input value={schwabLabel} onChange={(e) => setSchwabLabel(e.target.value)} placeholder="Connection label" className="px-3 py-1.5 rounded-lg bg-[var(--bg-subtle)] border border-[var(--border-subtle)] text-[var(--ink-primary)]" />
+                <select value={schwabOwner} onChange={(e) => setSchwabOwner(e.target.value)} className="px-3 py-1.5 rounded-lg bg-[var(--bg-subtle)] border border-[var(--border-subtle)] text-[var(--ink-primary)]">
+                  <option value="Mine">Mine</option>
+                  <option value="Wife">Wife</option>
+                  <option value="Joint">Joint</option>
+                </select>
+              </div>
+              <button onClick={handleSchwabConnect} className="w-full py-2.5 rounded-xl text-xs font-semibold bg-emerald-600 text-white hover:bg-emerald-700 cursor-pointer">
+                Connect Schwab Login (OAuth2)
+              </button>
+            </>
+          ) : (
+            <div className="subtle-surface p-3 text-[11px] text-[var(--ink-muted)] space-y-1">
+              <div><strong className="text-[var(--ink-primary)]">To enable live Schwab API sync:</strong></div>
+              <div>1. Register a free app at <code className="font-mono-num">developer.schwab.com</code> (Accounts &amp; Trading Production).</div>
+              <div>2. Set callback URL to <code className="font-mono-num">{schwab?.callback_url}</code>.</div>
+              <div>3. Add <code className="font-mono-num">SCHWAB_APP_KEY</code> &amp; <code className="font-mono-num">SCHWAB_APP_SECRET</code> to <code className="font-mono-num">/opt/stocks/.env</code>.</div>
+            </div>
+          )}
+
+          {(schwab?.connections || []).length > 0 && (
+            <div className="space-y-1.5 pt-2 border-t border-[var(--border-subtle)]">
+              {schwab!.connections.map((c) => (
+                <div key={c.id} className="flex items-center justify-between text-xs subtle-surface px-3 py-2">
+                  <div>
+                    <strong>{c.label}</strong> <span className="text-[var(--ink-muted)]">({c.owner_label})</span>
+                    <div className="text-[10px] font-mono-num text-[var(--ink-muted)]">{c.days_until_reauth}d left before re-auth</div>
+                  </div>
+                  <div className="flex gap-1.5">
+                    <button onClick={() => handleSchwabSync(c.id)} className="px-2 py-1 rounded bg-[var(--bg-card)] border border-[var(--border-subtle)] cursor-pointer text-[11px]">Sync</button>
+                    <button onClick={async () => { await deleteSchwabConnection(c.id); reload(); }} className="p-1 text-rose-500 cursor-pointer"><Trash2 className="w-3.5 h-3.5" /></button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Connected Accounts Strip */}
+      {(pf?.accounts || []).length > 0 && (
+        <div className="flex gap-2.5 flex-wrap">
+          {pf!.accounts.map((a) => (
+            <div key={a.id} className="subtle-surface px-3.5 py-2 text-xs flex items-center gap-3">
+              <div>
+                <div className="font-semibold text-[var(--ink-primary)]">{a.account_name} <span className="text-[var(--accent-gold)]">· {a.owner_label}</span></div>
+                <div className="text-[10px] font-mono-num text-[var(--ink-muted)]">Cash: {fmtMoney(a.cash_balance)} · {a.provider}</div>
+              </div>
+              <button onClick={async () => { await deletePortfolioAccount(a.id); reload(); }} className="text-[var(--ink-muted)] hover:text-rose-500 cursor-pointer" title="Remove account">
+                <Trash2 className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* Combined Holdings Table */}
+      {(pf?.holdings || []).length > 0 && (
+        <>
+          <div className="card-surface p-5 sm:p-6">
+            <h3 className="font-serif-display text-2xl text-[var(--ink-primary)] mb-3">Combined Holdings × Live ExitLens Signals</h3>
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs">
+                <thead>
+                  <tr className="text-[10px] uppercase tracking-wider text-[var(--ink-muted)] border-b border-[var(--border-subtle)]">
+                    <th className="text-left py-2">Ticker / Accounts</th>
+                    <th className="text-right py-2 px-2">Shares</th>
+                    <th className="text-right py-2 px-2">Avg Cost</th>
+                    <th className="text-right py-2 px-2">Value (Wt%)</th>
+                    <th className="text-right py-2 px-2">P&amp;L %</th>
+                    <th className="text-center py-2 px-2">Action Zone</th>
+                    <th className="text-right py-2 px-2">B / S</th>
+                    <th className="text-right py-2 pl-2">Earnings</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[var(--border-subtle)] font-mono-num">
+                  {pf!.holdings.map((h) => (
+                    <tr key={h.symbol} className="hover:bg-[var(--bg-subtle)]/50">
+                      <td className="py-2 font-sans">
+                        <button onClick={() => onSelectSymbol(h.symbol)} className="font-mono-num font-bold text-[var(--ink-primary)] hover:text-[var(--accent-gold)] cursor-pointer">
+                          {h.symbol} →
+                        </button>
+                        <div className="text-[10px] text-[var(--ink-muted)]">{h.accounts.join(', ')}</div>
+                      </td>
+                      <td className="py-2 px-2 text-right">{h.shares}</td>
+                      <td className="py-2 px-2 text-right">{fmtPrice(h.avg_cost)}</td>
+                      <td className="py-2 px-2 text-right">{fmtMoney(h.market_value)} <span className="text-[var(--ink-muted)]">({h.weight_pct}%)</span></td>
+                      <td className={`py-2 px-2 text-right font-semibold ${clsTone(h.unrealized_pl_pct)}`}>{fmtPct(h.unrealized_pl_pct)}</td>
+                      <td className="py-2 px-2 text-center font-sans">
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-[var(--bg-subtle)] border border-[var(--border-subtle)]">{h.action_zone}</span>
+                      </td>
+                      <td className="py-2 px-2 text-right">{h.buy_score ?? '—'} / {h.sell_score ?? '—'}</td>
+                      <td className="py-2 pl-2 text-right">{h.days_to_earnings !== null && h.days_to_earnings !== undefined ? `${h.days_to_earnings}d` : '—'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {/* Sector Allocation & PyPortfolioOpt */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+            <div className="lg:col-span-5 card-surface p-5 sm:p-6">
+              <h3 className="font-serif-display text-2xl text-[var(--ink-primary)] mb-2">Sector Exposure</h3>
+              <EChartBox option={sectorOption} height={250} />
+            </div>
+
+            <div className="lg:col-span-7 card-surface p-5 sm:p-6 space-y-3">
+              <div className="flex items-center justify-between flex-wrap gap-2">
+                <h3 className="font-serif-display text-2xl text-[var(--ink-primary)]">
+                  Optimal Weights vs Current
+                  <InfoTip id="pyportfolioopt" onAsk={onAskMetric} />
+                </h3>
+                {pf!.optimizer.available && (
+                  <span className="text-[11px] font-mono-num text-[var(--ink-muted)]">
+                    Sharpe: {pf!.optimizer.portfolio_sharpe} → <strong className="text-emerald-600 dark:text-emerald-400">{pf!.optimizer.optimal_sharpe}</strong> · Vol: {pf!.optimizer.portfolio_vol_pct}% → {pf!.optimizer.optimal_vol_pct}%
+                  </span>
+                )}
+              </div>
+              {pf!.optimizer.available ? (
+                <>
+                  <EChartBox option={optOption} height={220} />
+                  {(pf!.optimizer.high_correlation_pairs || []).length > 0 && (
+                    <div className="text-[11px] subtle-surface p-3 text-[var(--ink-muted)]">
+                      <strong className="text-amber-600 dark:text-amber-400">High-overlap pairs (r ≥ 0.72):</strong>{' '}
+                      {pf!.optimizer.high_correlation_pairs!.map((p) => `${p.a}↔${p.b} (${p.corr})`).join(' · ')}
+                    </div>
+                  )}
+                </>
+              ) : (
+                <div className="text-xs text-[var(--ink-muted)] py-10">Add at least 2 equity holdings to run risk &amp; correlation optimization.</div>
+              )}
+            </div>
+          </div>
+        </>
+      )}
+    </section>
+  );
+};
+
+const Stat: React.FC<{ label: string; value: string; sub?: string; tone?: string }> = ({ label, value, sub, tone }) => (
+  <div className="card-surface px-4 py-3">
+    <div className="text-[10px] uppercase tracking-wider text-[var(--ink-muted)]">{label}</div>
+    <div className={`font-mono-num text-lg font-semibold mt-0.5 ${tone || 'text-[var(--ink-primary)]'}`}>{value}</div>
+    {sub && <div className="text-[10px] text-[var(--ink-muted)] font-mono-num">{sub}</div>}
+  </div>
+);

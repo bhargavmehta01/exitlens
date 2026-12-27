@@ -1,0 +1,232 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import { BookOpen, MessageCircle, Search, Send, X } from 'lucide-react';
+import { GLOSSARY_LIST, METRIC_GLOSSARY } from '../data/glossary';
+import type { AnalysisResponse } from '../types';
+import { fmtMoney, fmtPct, fmtPrice } from '../utils/format';
+
+interface Props {
+  open: boolean;
+  initialMetricId?: string | null;
+  data: AnalysisResponse | null;
+  onClose: () => void;
+}
+
+interface ChatMsg {
+  role: 'user' | 'assistant';
+  text: string;
+}
+
+function answerQuestion(qRaw: string, data: AnalysisResponse | null, metricId?: string | null): string {
+  const q = (metricId || qRaw).toLowerCase();
+  if (!data) {
+    const entry = metricId ? METRIC_GLOSSARY[metricId] : GLOSSARY_LIST.find((g) => q.includes(g.term.toLowerCase()));
+    return entry
+      ? `**${entry.term}** — ${entry.what}\n\nWhy it matters: ${entry.why}\nHow to read it: ${entry.howToRead}`
+      : 'Load a stock first and I will explain every metric using that company’s exact live numbers!';
+  }
+
+  const s = data.symbol;
+  const ue = data.business_model.unit_economics;
+  const moat = data.business_model.competitive_moat;
+  const rm = data.business_model.rate_cashflow_mechanics;
+  const ur = data.unclaimed_revenue;
+  const bt60 = data.backtest.horizons?.['60'];
+
+  if (metricId === 'sell_score' || /sell score|should i sell|exit|trim/.test(q)) {
+    const top = [...data.sell_readiness.pillars].sort((a, b) => b.score - a.score).slice(0, 2);
+    return `${s}'s Sell Readiness Score is **${data.sell_readiness.score}/100** (${data.buy_readiness.action_zone}).\n\nMain drivers pushing sell caution right now:\n• **${top[0].label} (${top[0].score}/100):** ${top[0].summary}\n• **${top[1].label} (${top[1].score}/100):** ${top[1].summary}\n\nGuidance: ${data.sell_readiness.action_guidance}`;
+  }
+  if (metricId === 'buy_score' || /buy score|good buy|entry|accumulate/.test(q)) {
+    return `${s}'s Buy Readiness Score is **${data.buy_readiness.score}/100** (${data.buy_readiness.action_zone}).\n\n${data.buy_readiness.bull_signals.length ? 'Constructive signals:\n• ' + data.buy_readiness.bull_signals.join('\n• ') : 'No overwhelming buy-zone triggers right now — watch for a quality pullback or accelerating RPO order book.'}`;
+  }
+  if (metricId === 'reverse_dcf' || /reverse dcf|priced in|implied growth|valuation/.test(q)) {
+    const r = data.reverse_dcf;
+    return r.available
+      ? `At **${fmtPrice(data.quote.price)}**, Reverse DCF shows the market is pricing **~${r.implied_10y_growth_pct}%/yr revenue growth for 10 years** (assuming ${r.assumed_fcf_margin_pct}% FCF margin and ${r.assumed_wacc_pct}% WACC).\n\nCompare that against ${s}'s actual YoY revenue growth (**${fmtPct(ue.revenue_growth_yoy_pct)}**). When implied growth sits far above actual growth, expectations are tight and misses hurt harder.`
+      : `Reverse DCF needs positive enterprise value and revenue to solve implied growth for ${s}.`;
+  }
+  if (metricId === 'rpo' || metricId === 'deferred_rev' || metricId === 'book_to_bill' || /rpo|order book|backlog|deferred|billings/.test(q)) {
+    const lat = ur.latest;
+    return ur.available && lat
+      ? `For ${s}: **${ur.headline}**\n• RPO (multi-year order book): ${lat.rpo ? fmtMoney(lat.rpo) : 'N/A'} (${fmtPct(lat.rpo_yoy_pct)} YoY)\n• Deferred Revenue: ${fmtMoney(lat.deferred_revenue)} (${fmtPct(lat.deferred_yoy_pct)} YoY)\n• Book-to-Bill: ${lat.book_to_bill_x ? lat.book_to_bill_x.toFixed(2) + 'x' : 'N/A'} · Recognized Revenue YoY: ${fmtPct(lat.rev_yoy_pct)}.\n\n${ur.explanation}`
+      : `${s} does not report material upfront RPO or deferred revenue in SEC XBRL — focus on margins, cash flow, and peer trends instead.`;
+  }
+  if (metricId === 'cogs_pct' || metricId === 'gross_margin' || /cogs|procurement|cost|moat|margin/.test(q)) {
+    return `${s}'s COGS is **${fmtPct(moat.company_cogs_pct, false)}** of revenue (peer median: ${fmtPct(moat.peer_median_cogs_pct, false)}), giving Gross Margin **${fmtPct(moat.company_gross_margin_pct, false)}** vs **${fmtPct(moat.peer_median_gross_margin_pct, false)}** peers.\n\n${moat.cost_summary}`;
+  }
+  if (metricId === 'cash_gate' || /cash|rate hike|interest|treasury/.test(q)) {
+    return `${s}'s cash & ST investments are **${rm.cash_pct_of_assets ?? '—'}% of total assets** (${rm.cash_is_material ? '≥10% — secondary treasury factor' : '<10% — excluded as non-core'}).\n\n${rm.explanation}`;
+  }
+  if (metricId === 'backtest_pit' || /backtest|accurate|history|would selling/.test(q)) {
+    return bt60
+      ? `On ${s} (60-session point-in-time replay with zero look-ahead bias):\n• **SELL_REVIEW avoided losses:** ${bt60.sell_avoided_losses}/${bt60.sell_signals} times (${bt60.sell_hit_rate_pct ?? '—'}% hit rate, mean sale advantage ${fmtPct(bt60.mean_sale_advantage_pct)}).\n• **BUY_ZONE positive:** ${bt60.buy_positive}/${bt60.buy_signals} times (avg forward ${fmtPct(bt60.buy_avg_forward_ret_pct)}).\n• **Strategy vs Buy & Hold:** ${fmtPct(bt60.strategy_stats.total_ret_pct)} (Max DD ${bt60.strategy_stats.max_dd_pct}%, Sharpe ${bt60.strategy_stats.sharpe ?? '—'}) vs ${fmtPct(bt60.buy_and_hold_stats.total_ret_pct)} (Max DD ${bt60.buy_and_hold_stats.max_dd_pct}%).\nVerdict: **${bt60.verdict}**.`
+      : `Point-in-time backtest unavailable for ${s}.`;
+  }
+  if (metricId === 'monte_carlo' || /monte carlo|forecast|90 day|cone|range/.test(q)) {
+    const mc = data.monte_carlo;
+    return mc?.available
+      ? `Over the next ~90 calendar days (2,000 fat-tailed paths for ${s}):\n• **p10–p90 range:** ${fmtPrice(mc.p10_90d)} – ${fmtPrice(mc.p90_90d)} (median ${fmtPrice(mc.p50_90d)})\n• **Prob ≥ +15%:** ${mc.prob_up_15pct}% · **Prob ≤ −15%:** ${mc.prob_down_15pct}%\n• **Prob hitting Balanced ATR stop (${fmtPrice(mc.atr_stop)}):** ${mc.prob_hit_atr_stop_pct ?? '—'}%.`
+      : `Monte Carlo cone unavailable for ${s}.`;
+  }
+  if (metricId === 'form4_insiders' || /insider|form 4|ceo|cfo/.test(q)) {
+    return `Form 4 open-market status for ${s}: **${data.insiders.signal.replace('_', ' ')}**.\n${data.insiders.summary}\nNote: RSU grants and tax withholdings are filtered out—only real open-market buys (P) and sales (S) appear.`;
+  }
+  if (metricId === 'effr_regime' || metricId === 'ols_beta_10y' || metricId === 'ols_beta_cpi' || /macro|fed|cpi|inflation|yield/.test(q)) {
+    const rr = data.macro_analysis.rate_regimes || [];
+    const lines = rr.map((r) => `• ${r.regime}: ${r.months} mo · med ${fmtPct(r.median_monthly_pct)} · vs S&P ${fmtPct(r.vs_spx_median_pct)}`).join('\n');
+    return `Macro summary for ${s} (completed months, monthly-average EFFR):\n${lines}\n\nOLS 10Y Yield Beta: ${data.macro_analysis.ols?.beta_10y_per_100bps ?? '—'}%/mo per +100 bps (p=${data.macro_analysis.ols?.p_10y ?? '—'}).`;
+  }
+
+  // Fallback: match glossary entry by keyword
+  const hit = GLOSSARY_LIST.find((g) => g.term.toLowerCase().includes(q) || g.what.toLowerCase().includes(q) || q.includes(g.id.replace('_', ' ')));
+  if (hit) {
+    return `**${hit.term}**\n${hit.what}\n\nWhy it matters: ${hit.why}\nHow to read it: ${hit.howToRead}`;
+  }
+  return `Try asking about ${s}'s **sell score**, **buy score**, **Reverse DCF**, **RPO order book**, **COGS vs peers**, **Form 4 insiders**, **90-day Monte Carlo cone**, **macro rate regimes**, or **backtest accuracy** — or browse the Glossary tab!`;
+}
+
+export const AskExplainerDrawer: React.FC<Props> = ({ open, initialMetricId, data, onClose }) => {
+  const [mode, setMode] = useState<'ask' | 'glossary'>('ask');
+  const [input, setInput] = useState('');
+  const [filter, setFilter] = useState('');
+  const [msgs, setMsgs] = useState<ChatMsg[]>([]);
+
+  useEffect(() => {
+    if (open && initialMetricId) {
+      setMode('ask');
+      const entry = METRIC_GLOSSARY[initialMetricId];
+      const qText = entry ? `Explain ${entry.term} for ${data?.symbol || 'this stock'}` : `Explain ${initialMetricId}`;
+      const ans = answerQuestion(qText, data, initialMetricId);
+      setMsgs((prev) => [...prev.slice(-8), { role: 'user', text: qText }, { role: 'assistant', text: ans }]);
+    }
+  }, [open, initialMetricId, data]);
+
+  const filteredGlossary = useMemo(() => {
+    const f = filter.trim().toLowerCase();
+    if (!f) return GLOSSARY_LIST;
+    return GLOSSARY_LIST.filter(
+      (g) => g.term.toLowerCase().includes(f) || g.what.toLowerCase().includes(f) || g.category.toLowerCase().includes(f)
+    );
+  }, [filter]);
+
+  const ask = (q: string, metricId?: string) => {
+    const text = q.trim();
+    if (!text) return;
+    const ans = answerQuestion(text, data, metricId);
+    setMsgs((prev) => [...prev.slice(-10), { role: 'user', text }, { role: 'assistant', text: ans }]);
+    setInput('');
+  };
+
+  if (!open) return null;
+
+  const quickPrompts = [
+    `Why is ${data?.symbol || 'this stock'}'s sell score what it is?`,
+    'What does Reverse DCF mean here?',
+    'Explain the order book / RPO',
+    'How accurate was the backtest?',
+    'Explain the 90-day Monte Carlo cone',
+  ];
+
+  return (
+    <div className="fixed inset-0 z-50 flex justify-end bg-black/40 backdrop-blur-xs">
+      <div className="w-full max-w-md h-full bg-[var(--bg-card)] border-l border-[var(--border-subtle)] shadow-2xl flex flex-col">
+        <div className="px-5 py-4 border-b border-[var(--border-subtle)] flex items-center justify-between">
+          <div>
+            <div className="font-serif-display text-2xl text-[var(--ink-primary)]">Ask &amp; Understand ExitLens</div>
+            <div className="text-[11px] text-[var(--ink-muted)]">Plain-English guide using {data?.symbol || 'live'} numbers</div>
+          </div>
+          <button onClick={onClose} className="p-1.5 rounded-lg hover:bg-[var(--bg-subtle)] text-[var(--ink-muted)] cursor-pointer">
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        <div className="px-5 pt-3 flex gap-2 border-b border-[var(--border-subtle)]">
+          <button
+            onClick={() => setMode('ask')}
+            className={`pb-2.5 text-xs font-semibold inline-flex items-center gap-1.5 border-b-2 cursor-pointer ${mode === 'ask' ? 'border-[var(--accent-gold)] text-[var(--ink-primary)]' : 'border-transparent text-[var(--ink-muted)]'}`}
+          >
+            <MessageCircle className="w-3.5 h-3.5" /> Ask about {data?.symbol || 'Stock'}
+          </button>
+          <button
+            onClick={() => setMode('glossary')}
+            className={`pb-2.5 text-xs font-semibold inline-flex items-center gap-1.5 border-b-2 cursor-pointer ${mode === 'glossary' ? 'border-[var(--accent-gold)] text-[var(--ink-primary)]' : 'border-transparent text-[var(--ink-muted)]'}`}
+          >
+            <BookOpen className="w-3.5 h-3.5" /> Glossary ({GLOSSARY_LIST.length})
+          </button>
+        </div>
+
+        {mode === 'ask' ? (
+          <>
+            <div className="flex-1 overflow-y-auto p-5 space-y-3">
+              {msgs.length === 0 && (
+                <div className="space-y-2">
+                  <p className="text-xs text-[var(--ink-muted)]">Click any ⓘ icon on the page, or tap a question below:</p>
+                  {quickPrompts.map((p) => (
+                    <button
+                      key={p}
+                      onClick={() => ask(p)}
+                      className="w-full text-left px-3 py-2 rounded-xl text-xs bg-[var(--bg-subtle)] hover:border-[var(--accent-gold)]/50 border border-[var(--border-subtle)] text-[var(--ink-primary)] cursor-pointer"
+                    >
+                      {p}
+                    </button>
+                  ))}
+                </div>
+              )}
+              {msgs.map((m, i) => (
+                <div
+                  key={i}
+                  className={`rounded-xl px-3.5 py-2.5 text-xs leading-relaxed whitespace-pre-line ${
+                    m.role === 'user'
+                      ? 'bg-slate-900 text-amber-100 dark:bg-amber-300/20 dark:text-amber-100 ml-8'
+                      : 'subtle-surface text-[var(--ink-primary)] mr-4'
+                  }`}
+                >
+                  {m.text.replace(/\*\*/g, '')}
+                </div>
+              ))}
+            </div>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                ask(input);
+              }}
+              className="p-4 border-t border-[var(--border-subtle)] flex gap-2"
+            >
+              <input
+                value={input}
+                onChange={(e) => setInput(e.target.value)}
+                placeholder={`Ask about ${data?.symbol || 'any metric'}…`}
+                className="flex-1 px-3 py-2 rounded-xl text-xs bg-[var(--bg-subtle)] border border-[var(--border-subtle)] text-[var(--ink-primary)]"
+              />
+              <button type="submit" className="px-3 py-2 rounded-xl bg-slate-900 text-amber-100 hover:bg-slate-800 cursor-pointer">
+                <Send className="w-3.5 h-3.5" />
+              </button>
+            </form>
+          </>
+        ) : (
+          <div className="flex-1 overflow-y-auto p-5 space-y-3">
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 absolute left-3 top-2.5 text-[var(--ink-muted)]" />
+              <input
+                value={filter}
+                onChange={(e) => setFilter(e.target.value)}
+                placeholder="Filter metrics (e.g. RPO, Sharpe, DCF)..."
+                className="w-full pl-8 pr-3 py-2 rounded-xl text-xs bg-[var(--bg-subtle)] border border-[var(--border-subtle)] text-[var(--ink-primary)]"
+              />
+            </div>
+            {filteredGlossary.map((g) => (
+              <div key={g.id} className="subtle-surface p-3.5 space-y-1 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <strong className="text-[var(--ink-primary)]">{g.term}</strong>
+                  <span className="text-[9px] uppercase tracking-wider px-1.5 py-0.5 rounded bg-[var(--bg-card)] text-[var(--ink-muted)]">{g.category}</span>
+                </div>
+                <p className="text-[var(--ink-muted)]">{g.what}</p>
+                <p className="text-[11px] text-[var(--ink-primary)]"><strong>How to read:</strong> {g.howToRead}</p>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};

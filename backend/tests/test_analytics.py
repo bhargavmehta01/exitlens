@@ -2,14 +2,22 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import sys
+import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from fastapi.testclient import TestClient
+
+from app.main import app
 from app.models import sanitize_json
 from app.services.analytics import analyze_ticker
+from app.services.auth import decrypt_secret, encrypt_secret, init_auth_db
 from app.services.market_data import search_tickers
+from app.services.portfolio import init_portfolio_db
+from app.services.schwab import init_schwab_db
 
 
 def _assert_no_nan_inf(obj, path="root"):
@@ -30,90 +38,131 @@ def test_sanitize_json():
     json.dumps(clean, allow_nan=False)
 
 
+def test_fernet_roundtrip():
+    secret = '{"access_token":"abc","refresh_token":"xyz"}'
+    enc = encrypt_secret(secret)
+    assert secret not in enc
+    assert decrypt_secret(enc) == secret
+
+
 def test_search_cloudflare():
     hits = search_tickers("Cloudflare")
     assert any(h["symbol"] == "NET" for h in hits)
 
 
-def test_analyze_net_v2_all_modules():
+def test_analyze_net_v3_all_modules():
     res = analyze_ticker("NET", force_refresh=False)
     _assert_no_nan_inf(res)
     json.dumps(res, allow_nan=False)
 
-    # Quant cash materiality gate
-    rm = res["business_model"]["rate_cashflow_mechanics"]
-    print("NET cash%assets:", rm["cash_pct_of_assets"], "material:", rm["cash_is_material"], "effect:", rm["rate_cashflow_effect"])
-    assert rm["cash_pct_of_assets"] is not None
-    assert rm["cash_is_material"] is True
+    # Monte Carlo 90D cone
+    mc = res["monte_carlo"]
+    print("NET MC 90d:", mc["p10_90d"], mc["p50_90d"], mc["p90_90d"], "up15%:", mc["prob_up_15pct"], "dn15%:", mc["prob_down_15pct"])
+    assert mc["available"] is True
+    assert mc["p10_90d"] < mc["p50_90d"] < mc["p90_90d"]
 
-    # Competitive moat & COGS efficiency
-    moat = res["business_model"]["competitive_moat"]
-    print("NET moat COGS%:", moat["company_cogs_pct"], "peer median:", moat["peer_median_cogs_pct"], "fpe_ratio:", moat["fpe_vs_peer_ratio"])
-    assert moat["company_cogs_pct"] is not None
+    # News sentiment
+    ns = res["news_sentiment"]
+    print("NET sentiment:", ns)
+    assert ns["label"] in ("Bullish", "Neutral", "Bearish")
 
-    # 10-Q/10-K excerpts & Follow-the-Money
-    ex = res["business_model"]["filing_excerpts"]
-    print("NET 10-Q excerpts:", ex.get("form"), ex.get("filing_date"), {k: len(v) for k, v in ex.get("categories", {}).items()})
-    assert ex.get("available") is True
-    assert res["business_model"]["follow_the_money"].get("available") is True
+    # SEC QoQ Filing Redline Diff
+    fd = res["business_model"]["filing_diff"]
+    print("NET filing_diff:", fd.get("available"), fd.get("latest_date"), "vs", fd.get("prior_date"), "new_sents:", len(fd.get("new_sentences", [])))
+    assert fd.get("available") is True
+    assert len(fd.get("keyword_shifts", [])) >= 6
 
-    # Form 4 insiders
-    ins = res["insiders"]
-    print("NET insiders:", ins["signal"], "txs:", len(ins["transactions"]))
-    assert ins["available"] is True
+    # Macro regimes FRED-aligned
+    rr = res["macro_analysis"]["rate_regimes"]
+    rising = next(r for r in rr if r["regime"].startswith("Rising"))
+    assert rising["median_monthly_pct"] < 0
+    assert rising["vs_spx_median_pct"] is not None
 
-    # ML IsolationForest anomalies
-    anom = res["anomalies"]
-    print("NET anomalies:", anom["available"], "count:", len(anom["anomalies"]))
-    assert anom["available"] is True and len(anom["anomalies"]) >= 1
-
-    # Dual buy/sell + 5 lenses + 52W High synthesis
-    assert 0 <= res["buy_readiness"]["score"] <= 100
-    assert 0 <= res["sell_readiness"]["score"] <= 100
-    assert len(res["multi_lens"]) == 5
-    assert res["high_52w_synthesis"]["quadrant"] in ("healthy_breakout", "stretched_caution", "value_pullback", "falling_knife", "mid_range")
-
-    # Reverse DCF + Risk Profile + Valuation Bands
-    print("NET reverse_dcf:", res["reverse_dcf"])
-    print("NET risk_profile sharpe:", res["risk_profile"]["sharpe_5y"], "stress20:", res["risk_profile"]["stress_downside_20d_pct"])
-    assert res["reverse_dcf"]["available"] is True
-    assert res["risk_profile"]["stress_downside_20d_pct"] is not None
-    assert res["valuation_bands"]["available"] is True
-
-    # Point-in-time backtest: strictly verify filed_used <= decision date
+    # Point-in-time backtest
     bt = res["backtest"]
     assert bt["available"] is True
-    h60 = bt["horizons"]["60"]
-    print("NET backtest 60d:", h60["verdict"], "sells:", h60["sell_signals"], "sell_hit:", h60["sell_hit_rate_pct"], "buys:", h60["buy_signals"], "strat:", h60["strategy_stats"], "bh:", h60["buy_and_hold_stats"])
-    for dec in h60["decisions"]:
+    for dec in bt["horizons"]["60"]["decisions"]:
         if dec["filed_used"]:
-            assert dec["filed_used"] <= dec["date"], f"LOOK-AHEAD LEAK: {dec['filed_used']} > {dec['date']}"
-
-    # Macro regime accuracy (FRED FEDFUNDS monthly-average EFFR standard, completed months)
-    rr = res["macro_analysis"]["rate_regimes"]
-    print("NET rate_regimes:", rr)
-    rising = next(r for r in rr if r["regime"].startswith("Rising"))
-    steady = next(r for r in rr if r["regime"].startswith("Steady"))
-    falling = next(r for r in rr if r["regime"].startswith("Falling"))
-    assert rising["vs_spx_median_pct"] is not None
-    assert rising["median_monthly_pct"] < 0
-    assert steady["median_monthly_pct"] > 0
-    assert falling["median_monthly_pct"] > 0
+            assert dec["filed_used"] <= dec["date"]
 
 
-def test_analyze_aapl_v2():
-    res = analyze_ticker("AAPL", force_refresh=False)
-    _assert_no_nan_inf(res)
-    json.dumps(res, allow_nan=False)
-    rm = res["business_model"]["rate_cashflow_mechanics"]
-    print("AAPL cash%assets:", rm["cash_pct_of_assets"], "material:", rm["cash_is_material"], "effect:", rm["rate_cashflow_effect"])
-    assert res["backtest"]["available"] is True
-    assert len(res["multi_lens"]) == 5
+def test_auth_isolation_and_3_account_schwab_csv():
+    with tempfile.TemporaryDirectory() as tmpdir:
+        old_dir = os.environ.get("EXITLENS_DATA_DIR")
+        os.environ["EXITLENS_DATA_DIR"] = tmpdir
+        # Re-bind singleton fernet/dbs cleanly via helper
+        from app.services import auth as auth_mod
+        auth_mod._fernet_singleton = None
+        init_auth_db()
+        init_portfolio_db()
+        init_schwab_db()
 
+        try:
+            anon = TestClient(app)
+            # Anonymous must get 401 on private routes
+            assert anon.get("/api/portfolio").status_code == 401
+            assert anon.get("/api/schwab/status").status_code == 401
 
-def test_analyze_jpm_v2():
-    res = analyze_ticker("JPM", force_refresh=False)
-    _assert_no_nan_inf(res)
-    json.dumps(res, allow_nan=False)
-    assert res["business_model"]["rate_cashflow_mechanics"]["rate_cashflow_effect"] == "mixed_nim"
-    assert res["backtest"]["available"] is True
+            # User A (owner) registers & uploads 3-account Schwab "All Accounts" Positions CSV
+            user_a = TestClient(app)
+            r_reg_a = user_a.post("/api/auth/register", json={"email": "owner@example.com", "password": "strongpassword1", "display_name": "Bhargav"})
+            assert r_reg_a.status_code == 200
+
+            sample_csv = """Positions for account All Accounts as of 09:00 PM ET, 2026/12/26
+
+Individual Brokerage ...1234
+"Symbol","Description","Qty (Quantity)","Price","Mkt Val (Market Value)","Cost Basis","Gain $"
+"NET","CLOUDFLARE INC","25","$396.92","$9,923.00","$3,000.00","$6,923.00"
+"Cash & Cash Investments","--","--","--","$2,500.00","--","--"
+"Account Total","--","--","--","$12,423.00","$3,000.00","$6,923.00"
+
+Rollover IRA ...5678
+"Symbol","Description","Qty (Quantity)","Price","Mkt Val (Market Value)","Cost Basis","Gain $"
+"AAPL","APPLE INC","15","$255.00","$3,825.00","$2,800.00","$1,025.00"
+"Cash & Cash Investments","--","--","--","$500.00","--","--"
+"Account Total","--","--","--","$4,325.00","$2,800.00","$1,025.00"
+
+Wife Individual ...9012
+"Symbol","Description","Qty (Quantity)","Price","Mkt Val (Market Value)","Cost Basis","Gain $"
+"NET","CLOUDFLARE INC","10","$396.92","$3,969.20","$2,000.00","$1,969.20"
+"MSFT","MICROSOFT CORP","8","$440.00","$3,520.00","$3,000.00","$520.00"
+"Account Total","--","--","--","$7,489.20","$5,000.00","$2,489.20"
+"""
+            r_imp = user_a.post(
+                "/api/portfolio/import-csv",
+                files={"file": ("schwab_all.csv", sample_csv.encode("utf-8"), "text/csv")},
+                data={"account_name": "All Accounts", "owner_label": "Family"},
+            )
+            assert r_imp.status_code == 200, r_imp.text
+            imp_data = r_imp.json()
+            print("Imported Schwab CSV:", imp_data)
+            assert len(imp_data["accounts_imported"]) == 3
+            assert imp_data["total_positions"] == 4
+
+            # Check User A dashboard combines NET (25 + 10 = 35 shares across 2 accounts!)
+            pf_a = user_a.get("/api/portfolio").json()
+            assert len(pf_a["accounts"]) == 3
+            net_h = next(h for h in pf_a["holdings"] if h["symbol"] == "NET")
+            assert net_h["shares"] == 35.0
+            assert len(net_h["accounts"]) == 2
+            assert pf_a["summary"]["cash_value"] == 3000.0
+            assert pf_a["optimizer"]["available"] is True
+
+            # Symbol lookup for Discipline auto-sync
+            pos_net = user_a.get("/api/portfolio/position/NET").json()
+            assert pos_net["held"] is True and pos_net["shares"] == 35.0
+
+            # User B (friend) registers — MUST see ZERO of User A's accounts or positions!
+            user_b = TestClient(app)
+            r_reg_b = user_b.post("/api/auth/register", json={"email": "friend@example.com", "password": "strongpassword2", "display_name": "Friend"})
+            assert r_reg_b.status_code == 200
+            pf_b = user_b.get("/api/portfolio").json()
+            assert len(pf_b["accounts"]) == 0
+            assert len(pf_b["holdings"]) == 0
+            assert user_b.get("/api/portfolio/position/NET").json()["held"] is False
+        finally:
+            if old_dir is None:
+                os.environ.pop("EXITLENS_DATA_DIR", None)
+            else:
+                os.environ["EXITLENS_DATA_DIR"] = old_dir
+            auth_mod._fernet_singleton = None

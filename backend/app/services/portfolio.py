@@ -1,0 +1,641 @@
+from __future__ import annotations
+
+import csv
+import io
+import math
+import re
+import threading
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import datetime, timezone
+from typing import Any
+
+import numpy as np
+import pandas as pd
+import yfinance as yf
+from scipy.optimize import minimize
+
+from app.models import sanitize_json
+from app.services.auth import get_conn
+
+_pf_lock = threading.Lock()
+
+
+def init_portfolio_db() -> None:
+    with _pf_lock:
+        with get_conn() as conn:
+            conn.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS portfolio_accounts (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_id INTEGER NOT NULL,
+                    provider TEXT NOT NULL DEFAULT 'manual',
+                    external_id TEXT,
+                    account_name TEXT NOT NULL,
+                    owner_label TEXT NOT NULL DEFAULT 'Mine',
+                    cash_balance REAL NOT NULL DEFAULT 0,
+                    last_synced_at TEXT NOT NULL,
+                    UNIQUE(user_id, provider, external_id),
+                    FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
+                );
+                CREATE TABLE IF NOT EXISTS portfolio_positions (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    account_id INTEGER NOT NULL,
+                    user_id INTEGER NOT NULL,
+                    symbol TEXT NOT NULL,
+                    quantity REAL NOT NULL,
+                    avg_cost REAL,
+                    market_value REAL,
+                    unrealized_pl REAL,
+                    entry_date TEXT,
+                    target_return_pct REAL,
+                    loss_limit_pct REAL,
+                    updated_at TEXT NOT NULL,
+                    UNIQUE(account_id, symbol),
+                    FOREIGN KEY(account_id) REFERENCES portfolio_accounts(id) ON DELETE CASCADE,
+                    FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
+                );
+                """
+            )
+            conn.commit()
+
+
+def _parse_num(raw: str | None) -> float | None:
+    if raw is None:
+        return None
+    s = raw.strip().replace("$", "").replace(",", "").replace("%", "").replace("+", "")
+    if not s or s in ("--", "N/A", "n/a", "-"):
+        return None
+    if s.startswith("(") and s.endswith(")"):
+        s = "-" + s[1:-1]
+    try:
+        return float(s)
+    except ValueError:
+        return None
+
+
+def upsert_account_and_positions(
+    user_id: int,
+    provider: str,
+    external_id: str,
+    account_name: str,
+    owner_label: str,
+    cash_balance: float,
+    positions: list[dict[str, Any]],
+    replace_existing: bool = True,
+) -> int:
+    now_iso = datetime.now(timezone.utc).isoformat()
+    with _pf_lock:
+        with get_conn() as conn:
+            row = conn.execute(
+                "SELECT id FROM portfolio_accounts WHERE user_id = ? AND provider = ? AND external_id = ?",
+                (user_id, provider, external_id),
+            ).fetchone()
+            if row:
+                account_id = int(row["id"])
+                conn.execute(
+                    """
+                    UPDATE portfolio_accounts
+                    SET account_name = ?, owner_label = ?, cash_balance = ?, last_synced_at = ?
+                    WHERE id = ? AND user_id = ?
+                    """,
+                    (account_name, owner_label, float(cash_balance or 0.0), now_iso, account_id, user_id),
+                )
+            else:
+                cur = conn.execute(
+                    """
+                    INSERT INTO portfolio_accounts (user_id, provider, external_id, account_name, owner_label, cash_balance, last_synced_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (user_id, provider, external_id, account_name, owner_label, float(cash_balance or 0.0), now_iso),
+                )
+                account_id = int(cur.lastrowid)
+
+            if replace_existing:
+                conn.execute("DELETE FROM portfolio_positions WHERE account_id = ? AND user_id = ?", (account_id, user_id))
+
+            for p in positions:
+                sym = str(p.get("symbol", "")).upper().strip()
+                qty = float(p.get("quantity") or 0.0)
+                if not sym or qty <= 0:
+                    continue
+                conn.execute(
+                    """
+                    INSERT INTO portfolio_positions (account_id, user_id, symbol, quantity, avg_cost, market_value, unrealized_pl, entry_date, target_return_pct, loss_limit_pct, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(account_id, symbol) DO UPDATE SET
+                        quantity = excluded.quantity,
+                        avg_cost = excluded.avg_cost,
+                        market_value = excluded.market_value,
+                        unrealized_pl = excluded.unrealized_pl,
+                        updated_at = excluded.updated_at
+                    """,
+                    (
+                        account_id,
+                        user_id,
+                        sym,
+                        qty,
+                        p.get("avg_cost"),
+                        p.get("market_value"),
+                        p.get("unrealized_pl"),
+                        p.get("entry_date"),
+                        p.get("target_return_pct"),
+                        p.get("loss_limit_pct"),
+                        now_iso,
+                    ),
+                )
+            conn.commit()
+    return account_id
+
+
+def import_schwab_csv(
+    user_id: int,
+    csv_text: str,
+    default_account_name: str = "Schwab Account",
+    owner_label: str = "Mine",
+) -> dict[str, Any]:
+    """
+    Parse official Charles Schwab Positions CSV (supports BOTH single-account and multi-account 'All Accounts' exports).
+    """
+    lines = csv_text.lstrip("\ufeff").splitlines()
+    if not lines:
+        raise ValueError("CSV file is empty.")
+
+    sections: list[dict[str, Any]] = []
+    cur_name = default_account_name.strip() or "Schwab Account"
+    cur_headers: list[str] | None = None
+    cur_rows: list[list[str]] = []
+
+    def _flush_section() -> None:
+        nonlocal cur_headers, cur_rows
+        if cur_headers and cur_rows:
+            sections.append({"name": cur_name, "headers": cur_headers, "rows": cur_rows})
+        cur_headers = None
+        cur_rows = []
+
+    reader = csv.reader(io.StringIO("\n".join(lines)))
+    for row in reader:
+        if not row or all(not c.strip() for c in row):
+            continue
+        first = row[0].strip()
+
+        # Skip Schwab's top summary banner
+        if first.lower().startswith("positions for account"):
+            _flush_section()
+            m = re.search(r"Positions for account\s+(.+?)\s+as of", first, re.I)
+            cur_name = m.group(1).strip() if m else default_account_name
+            continue
+
+        # Multi-account section banner (single non-empty cell that looks like an account label)
+        non_empty = [c.strip() for c in row if c.strip()]
+        if len(non_empty) == 1 and first.lower() not in ("symbol",):
+            if "positions for" not in first.lower() and "account total" not in first.lower() and "total" != first.lower():
+                _flush_section()
+                cur_name = first
+            continue
+
+        # Detect header row
+        lower_row = [c.strip().lower() for c in row]
+        if "symbol" in lower_row and any("qty" in h or "quantity" in h for h in lower_row):
+            _flush_section()
+            cur_headers = lower_row
+            continue
+
+        if cur_headers is not None:
+            cur_rows.append(row)
+
+    _flush_section()
+
+    if not sections:
+        raise ValueError("Could not find Schwab 'Symbol' & 'Qty (Quantity)' columns in the uploaded CSV.")
+
+    imported_accounts = []
+    total_positions = 0
+
+    for idx, sec in enumerate(sections):
+        hdr = sec["headers"]
+
+        def _col(*candidates: str) -> int | None:
+            for cand in candidates:
+                for i, h in enumerate(hdr):
+                    if cand in h:
+                        return i
+            return None
+
+        i_sym = _col("symbol")
+        i_qty = _col("qty", "quantity")
+        i_cost_total = _col("cost basis")
+        i_price = _col("price")
+        i_mkt = _col("mkt val", "market value")
+        i_gain = _col("gain $", "gain/loss $", "unrealized")
+
+        if i_sym is None or i_qty is None:
+            continue
+
+        cash_bal = 0.0
+        pos_list: list[dict[str, Any]] = []
+        for r in sec["rows"]:
+            sym_raw = r[i_sym].strip() if i_sym < len(r) else ""
+            sym_l = sym_raw.lower()
+            if not sym_raw or "account total" in sym_l or sym_l == "positions total":
+                continue
+            if "cash & cash" in sym_l or "cash balance" in sym_l:
+                mv = _parse_num(r[i_mkt]) if (i_mkt is not None and i_mkt < len(r)) else None
+                if mv:
+                    cash_bal += mv
+                continue
+
+            # Keep clean equity/ETF ticker symbols (skip option strings / junk)
+            clean_sym = sym_raw.upper().replace("/", "-")
+            if not re.match(r"^[A-Z]{1,6}(-[A-Z]{1,2})?$", clean_sym):
+                continue
+            qty = _parse_num(r[i_qty]) if i_qty < len(r) else None
+            if qty is None or qty <= 0:
+                continue
+            mkt_val = _parse_num(r[i_mkt]) if (i_mkt is not None and i_mkt < len(r)) else None
+            if mkt_val is None and i_price is not None and i_price < len(r):
+                px = _parse_num(r[i_price])
+                mkt_val = px * qty if px is not None else None
+            cost_basis_total = _parse_num(r[i_cost_total]) if (i_cost_total is not None and i_cost_total < len(r)) else None
+            avg_cost = (cost_basis_total / qty) if (cost_basis_total is not None and qty > 0) else None
+            gain_val = _parse_num(r[i_gain]) if (i_gain is not None and i_gain < len(r)) else None
+            if gain_val is None and mkt_val is not None and cost_basis_total is not None:
+                gain_val = mkt_val - cost_basis_total
+
+            pos_list.append(
+                {
+                    "symbol": clean_sym,
+                    "quantity": round(qty, 4),
+                    "avg_cost": round(avg_cost, 4) if avg_cost is not None else None,
+                    "market_value": round(mkt_val, 2) if mkt_val is not None else None,
+                    "unrealized_pl": round(gain_val, 2) if gain_val is not None else None,
+                }
+            )
+
+        acct_name = sec["name"]
+        ext_id = re.sub(r"[^a-z0-9]+", "_", acct_name.lower()).strip("_") or f"schwab_{idx + 1}"
+        aid = upsert_account_and_positions(
+            user_id=user_id,
+            provider="schwab_csv",
+            external_id=ext_id,
+            account_name=acct_name,
+            owner_label=owner_label,
+            cash_balance=cash_bal,
+            positions=pos_list,
+            replace_existing=True,
+        )
+        imported_accounts.append({"id": aid, "account_name": acct_name, "positions": len(pos_list), "cash": round(cash_bal, 2)})
+        total_positions += len(pos_list)
+
+    if not imported_accounts:
+        raise ValueError("No equity or ETF positions were parsed from the CSV.")
+    return {"accounts_imported": imported_accounts, "total_positions": total_positions}
+
+
+def create_manual_account(user_id: int, account_name: str, owner_label: str = "Mine", cash_balance: float = 0.0) -> int:
+    ext_id = re.sub(r"[^a-z0-9]+", "_", account_name.lower()).strip("_") or "manual"
+    return upsert_account_and_positions(
+        user_id=user_id,
+        provider="manual",
+        external_id=ext_id,
+        account_name=account_name.strip(),
+        owner_label=owner_label.strip() or "Mine",
+        cash_balance=cash_balance,
+        positions=[],
+        replace_existing=False,
+    )
+
+
+def upsert_manual_position(
+    user_id: int,
+    account_id: int,
+    symbol: str,
+    quantity: float,
+    avg_cost: float | None = None,
+    entry_date: str | None = None,
+    target_return_pct: float | None = None,
+    loss_limit_pct: float | None = None,
+) -> None:
+    sym = symbol.upper().strip()
+    if not sym or quantity <= 0:
+        raise ValueError("Valid symbol and positive quantity required.")
+    now_iso = datetime.now(timezone.utc).isoformat()
+    with _pf_lock:
+        with get_conn() as conn:
+            acct = conn.execute("SELECT id FROM portfolio_accounts WHERE id = ? AND user_id = ?", (account_id, user_id)).fetchone()
+            if not acct:
+                raise ValueError("Account not found.")
+            conn.execute(
+                """
+                INSERT INTO portfolio_positions (account_id, user_id, symbol, quantity, avg_cost, entry_date, target_return_pct, loss_limit_pct, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(account_id, symbol) DO UPDATE SET
+                    quantity = excluded.quantity,
+                    avg_cost = excluded.avg_cost,
+                    entry_date = excluded.entry_date,
+                    target_return_pct = excluded.target_return_pct,
+                    loss_limit_pct = excluded.loss_limit_pct,
+                    updated_at = excluded.updated_at
+                """,
+                (account_id, user_id, sym, quantity, avg_cost, entry_date, target_return_pct, loss_limit_pct, now_iso),
+            )
+            conn.commit()
+
+
+def delete_account(user_id: int, account_id: int) -> None:
+    with _pf_lock:
+        with get_conn() as conn:
+            conn.execute("DELETE FROM portfolio_accounts WHERE id = ? AND user_id = ?", (account_id, user_id))
+            conn.commit()
+
+
+def delete_position(user_id: int, position_id: int) -> None:
+    with _pf_lock:
+        with get_conn() as conn:
+            conn.execute("DELETE FROM portfolio_positions WHERE id = ? AND user_id = ?", (position_id, user_id))
+            conn.commit()
+
+
+def get_user_symbol_position(user_id: int, symbol: str) -> dict[str, Any]:
+    sym = symbol.upper().strip()
+    with _pf_lock:
+        with get_conn() as conn:
+            rows = conn.execute(
+                """
+                SELECT p.quantity, p.avg_cost, p.entry_date, p.target_return_pct, p.loss_limit_pct, a.account_name, a.owner_label
+                FROM portfolio_positions p
+                JOIN portfolio_accounts a ON a.id = p.account_id
+                WHERE p.user_id = ? AND p.symbol = ?
+                """,
+                (user_id, sym),
+            ).fetchall()
+    if not rows:
+        return {"held": False, "symbol": sym}
+    total_qty = sum(float(r["quantity"]) for r in rows)
+    cost_rows = [(float(r["quantity"]), float(r["avg_cost"])) for r in rows if r["avg_cost"] is not None]
+    w_cost = (sum(q * c for q, c in cost_rows) / sum(q for q, _ in cost_rows)) if cost_rows else None
+    entry_date = min((r["entry_date"] for r in rows if r["entry_date"]), default=None)
+    return {
+        "held": True,
+        "symbol": sym,
+        "shares": round(total_qty, 4),
+        "avg_cost": round(w_cost, 2) if w_cost is not None else None,
+        "entry_date": entry_date,
+        "accounts": [f"{r['account_name']} ({r['owner_label']})" for r in rows],
+    }
+
+
+def _optimize_portfolio(symbols: list[str], weights_cur: np.ndarray) -> dict[str, Any]:
+    """PyPortfolioOpt-style correlation matrix, portfolio volatility/Sharpe & SLSQP max-Sharpe weights."""
+    if len(symbols) < 2:
+        return {"available": False}
+    try:
+        top_syms = symbols[:15]
+        data = yf.download(top_syms, period="1y", interval="1d", auto_adjust=True, progress=False)
+        if data is None or data.empty:
+            return {"available": False}
+        closes = data["Close"] if isinstance(data.columns, pd.MultiIndex) else data[["Close"]]
+        if not isinstance(data.columns, pd.MultiIndex) and len(top_syms) == 1:
+            closes.columns = top_syms
+        rets = closes.pct_change().dropna(how="all").fillna(0.0)
+        valid_cols = [s for s in top_syms if s in rets.columns and rets[s].std() > 0]
+        if len(valid_cols) < 2 or len(rets) < 40:
+            return {"available": False}
+        rets = rets[valid_cols]
+
+        w = np.array([weights_cur[symbols.index(s)] for s in valid_cols], dtype=float)
+        w = w / max(w.sum(), 1e-9)
+
+        mu = rets.mean().to_numpy() * 252.0
+        cov = rets.cov().to_numpy() * 252.0
+        rf = 0.04
+
+        cur_ret = float(w @ mu)
+        cur_vol = float(math.sqrt(max(w @ cov @ w, 1e-9)))
+        cur_sharpe = (cur_ret - rf) / cur_vol if cur_vol > 1e-8 else 0.0
+
+        # Correlation pairs >= 0.72
+        corr_df = rets.corr()
+        high_corr = []
+        for i in range(len(valid_cols)):
+            for j in range(i + 1, len(valid_cols)):
+                r_val = float(corr_df.iloc[i, j])
+                if r_val >= 0.72:
+                    high_corr.append({"a": valid_cols[i], "b": valid_cols[j], "corr": round(r_val, 2)})
+        high_corr.sort(key=lambda x: x["corr"], reverse=True)
+
+        # SLSQP Max-Sharpe optimization (capped at 25% single position when >=4 stocks)
+        n = len(valid_cols)
+        max_w = 0.25 if n >= 4 else 0.55
+
+        def _neg_sharpe(x: np.ndarray) -> float:
+            p_ret = float(x @ mu)
+            p_vol = float(math.sqrt(max(x @ cov @ x, 1e-9)))
+            return -((p_ret - rf) / p_vol)
+
+        x0 = np.ones(n) / n
+        res = minimize(
+            _neg_sharpe,
+            x0,
+            method="SLSQP",
+            bounds=[(0.0, max_w)] * n,
+            constraints=[{"type": "eq", "fun": lambda x: np.sum(x) - 1.0}],
+        )
+        opt_w = res.x if res.success else x0
+        opt_vol = float(math.sqrt(max(opt_w @ cov @ opt_w, 1e-9)))
+        opt_ret = float(opt_w @ mu)
+        opt_sharpe = (opt_ret - rf) / opt_vol if opt_vol > 1e-8 else cur_sharpe
+
+        allocation = [
+            {
+                "symbol": s,
+                "current_pct": round(float(w[i]) * 100.0, 1),
+                "optimal_pct": round(float(opt_w[i]) * 100.0, 1),
+                "delta_pct": round(float(opt_w[i] - w[i]) * 100.0, 1),
+            }
+            for i, s in enumerate(valid_cols)
+        ]
+
+        return {
+            "available": True,
+            "portfolio_vol_pct": round(cur_vol * 100.0, 1),
+            "portfolio_sharpe": round(cur_sharpe, 2),
+            "optimal_vol_pct": round(opt_vol * 100.0, 1),
+            "optimal_sharpe": round(opt_sharpe, 2),
+            "high_correlation_pairs": high_corr[:6],
+            "allocation": sorted(allocation, key=lambda x: x["current_pct"], reverse=True),
+        }
+    except Exception:
+        return {"available": False}
+
+
+def get_portfolio_dashboard(user_id: int, analyze_fn: Any) -> dict[str, Any]:
+    with _pf_lock:
+        with get_conn() as conn:
+            accts = [
+                dict(r)
+                for r in conn.execute(
+                    "SELECT id, provider, account_name, owner_label, cash_balance, last_synced_at FROM portfolio_accounts WHERE user_id = ? ORDER BY owner_label, account_name",
+                    (user_id,),
+                ).fetchall()
+            ]
+            pos_rows = [
+                dict(r)
+                for r in conn.execute(
+                    """
+                    SELECT p.id, p.account_id, p.symbol, p.quantity, p.avg_cost, p.market_value, p.unrealized_pl, a.account_name, a.owner_label
+                    FROM portfolio_positions p
+                    JOIN portfolio_accounts a ON a.id = p.account_id
+                    WHERE p.user_id = ?
+                    """,
+                    (user_id,),
+                ).fetchall()
+            ]
+
+    total_cash = sum(float(a["cash_balance"] or 0.0) for a in accts)
+    if not pos_rows:
+        return sanitize_json(
+            {
+                "accounts": accts,
+                "holdings": [],
+                "raw_positions": [],
+                "summary": {
+                    "total_value": round(total_cash, 2),
+                    "equity_value": 0.0,
+                    "cash_value": round(total_cash, 2),
+                    "cash_pct": 100.0 if total_cash > 0 else 0.0,
+                    "total_cost": 0.0,
+                    "unrealized_pl": 0.0,
+                    "unrealized_pl_pct": 0.0,
+                    "top1_pct": 0.0,
+                    "top3_pct": 0.0,
+                    "imminent_earnings_count": 0,
+                },
+                "sector_weights": [],
+                "optimizer": {"available": False},
+            }
+        )
+
+    # Aggregate across all accounts (e.g. all 3 Schwab accounts)
+    agg: dict[str, dict[str, Any]] = {}
+    for p in pos_rows:
+        sym = p["symbol"].upper()
+        if sym not in agg:
+            agg[sym] = {
+                "symbol": sym,
+                "shares": 0.0,
+                "cost_sum": 0.0,
+                "cost_qty": 0.0,
+                "stored_mv": 0.0,
+                "accounts": [],
+            }
+        q = float(p["quantity"])
+        agg[sym]["shares"] += q
+        if p["avg_cost"] is not None:
+            agg[sym]["cost_sum"] += q * float(p["avg_cost"])
+            agg[sym]["cost_qty"] += q
+        if p["market_value"] is not None:
+            agg[sym]["stored_mv"] += float(p["market_value"])
+        agg[sym]["accounts"].append(f"{p['account_name']} ({p['owner_label']})")
+
+    # Enrich each unique symbol with live ExitLens analysis (cached)
+    unique_syms = list(agg.keys())[:18]
+    enriched_map: dict[str, dict[str, Any]] = {}
+
+    def _enrich(s: str) -> tuple[str, dict[str, Any] | None]:
+        try:
+            return s, analyze_fn(s)
+        except Exception:
+            return s, None
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        futs = [pool.submit(_enrich, s) for s in unique_syms]
+        for fut in as_completed(futs):
+            s, res = fut.result()
+            if res:
+                enriched_map[s] = res
+
+    holdings = []
+    sector_totals: dict[str, float] = {}
+    equity_val = 0.0
+    total_cost = 0.0
+    imminent_count = 0
+
+    for sym, info in agg.items():
+        res = enriched_map.get(sym)
+        qty = info["shares"]
+        avg_cost = (info["cost_sum"] / info["cost_qty"]) if info["cost_qty"] > 0 else None
+        price = res["quote"]["price"] if res else (info["stored_mv"] / qty if qty > 0 else 0.0)
+        mv = qty * price if price else info["stored_mv"]
+        cost_tot = qty * avg_cost if avg_cost is not None else 0.0
+        pl = (mv - cost_tot) if avg_cost is not None else None
+        pl_pct = ((mv / cost_tot - 1.0) * 100.0) if (avg_cost is not None and cost_tot > 0) else None
+
+        sector = (res["company"].get("sector") if res else None) or "Other"
+        sector_totals[sector] = sector_totals.get(sector, 0.0) + mv
+        equity_val += mv
+        total_cost += cost_tot
+        days_earn = res["earnings_playbook"]["next_earnings"].get("days_away") if res else None
+        if res and res["earnings_playbook"]["next_earnings"].get("is_imminent"):
+            imminent_count += 1
+
+        holdings.append(
+            {
+                "symbol": sym,
+                "name": res["company"]["short_name"] if res else sym,
+                "sector": sector,
+                "shares": round(qty, 4),
+                "avg_cost": round(avg_cost, 2) if avg_cost is not None else None,
+                "price": round(price, 2) if price else None,
+                "market_value": round(mv, 2),
+                "unrealized_pl": round(pl, 2) if pl is not None else None,
+                "unrealized_pl_pct": round(pl_pct, 1) if pl_pct is not None else None,
+                "accounts": sorted(set(info["accounts"])),
+                "action_zone": res["buy_readiness"]["action_zone"] if res else "Unavailable",
+                "buy_score": res["buy_readiness"]["score"] if res else None,
+                "sell_score": res["sell_readiness"]["score"] if res else None,
+                "days_to_earnings": days_earn,
+                "insider_signal": res["insiders"]["signal"] if res else None,
+            }
+        )
+
+    holdings.sort(key=lambda x: x["market_value"], reverse=True)
+    total_val = equity_val + total_cash
+    for h in holdings:
+        h["weight_pct"] = round((h["market_value"] / total_val) * 100.0, 1) if total_val > 0 else 0.0
+
+    sector_weights = sorted(
+        [{"sector": k, "value": round(v, 2), "weight_pct": round(v / max(total_val, 1.0) * 100.0, 1)} for k, v in sector_totals.items()],
+        key=lambda x: x["value"],
+        reverse=True,
+    )
+
+    top1 = holdings[0]["weight_pct"] if holdings else 0.0
+    top3 = round(sum(h["weight_pct"] for h in holdings[:3]), 1)
+    unreal_pl = equity_val - total_cost if total_cost > 0 else 0.0
+    unreal_pct = (unreal_pl / total_cost * 100.0) if total_cost > 0 else 0.0
+
+    opt_syms = [h["symbol"] for h in holdings if h["market_value"] > 0]
+    opt_w = np.array([h["market_value"] / max(equity_val, 1.0) for h in holdings if h["market_value"] > 0], dtype=float)
+    optimizer = _optimize_portfolio(opt_syms, opt_w)
+
+    return sanitize_json(
+        {
+            "accounts": accts,
+            "holdings": holdings,
+            "raw_positions": pos_rows,
+            "summary": {
+                "total_value": round(total_val, 2),
+                "equity_value": round(equity_val, 2),
+                "cash_value": round(total_cash, 2),
+                "cash_pct": round((total_cash / total_val) * 100.0, 1) if total_val > 0 else 0.0,
+                "total_cost": round(total_cost, 2),
+                "unrealized_pl": round(unreal_pl, 2),
+                "unrealized_pl_pct": round(unreal_pct, 1),
+                "top1_pct": top1,
+                "top3_pct": top3,
+                "imminent_earnings_count": imminent_count,
+            },
+            "sector_weights": sector_weights,
+            "optimizer": optimizer,
+        }
+    )

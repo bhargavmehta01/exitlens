@@ -1,17 +1,19 @@
 import React, { useMemo } from 'react';
 import type * as echarts from 'echarts';
-import { CalendarDays, Gauge, ShieldAlert } from 'lucide-react';
+import { CalendarDays, Gauge, ShieldAlert, TrendingUp } from 'lucide-react';
 import type { AnalysisResponse } from '../types';
 import { EChartBox } from './EChartBox';
-import { fmtPct } from '../utils/format';
+import { InfoTip } from './InfoTip';
+import { fmtPct, fmtPrice } from '../utils/format';
 
 interface Props {
   data: AnalysisResponse;
   dark: boolean;
+  onAskMetric?: (id: string) => void;
 }
 
-export const RiskAnalyticsSection: React.FC<Props> = ({ data, dark }) => {
-  const { risk_profile: rp, valuation_bands: vb, seasonality } = data;
+export const RiskAnalyticsSection: React.FC<Props> = ({ data, dark, onAskMetric }) => {
+  const { risk_profile: rp, valuation_bands: vb, seasonality, monte_carlo: mc } = data;
   const textColor = dark ? '#94a3b8' : '#64748b';
   const gridColor = dark ? 'rgba(148,163,184,0.12)' : 'rgba(30,41,59,0.08)';
 
@@ -144,6 +146,32 @@ export const RiskAnalyticsSection: React.FC<Props> = ({ data, dark }) => {
     ],
   }), [seasonality, dark, textColor, gridColor]);
 
+  const mcOption = useMemo<echarts.EChartsOption>(() => {
+    const pts = mc?.points || [];
+    return {
+      backgroundColor: 'transparent',
+      tooltip: { trigger: 'axis', backgroundColor: dark ? '#0f172a' : '#fff', textStyle: { color: dark ? '#f1f5f9' : '#1e293b', fontSize: 12 }, valueFormatter: (v) => (typeof v === 'number' ? fmtPrice(v) : '—') },
+      legend: { top: 0, textStyle: { color: textColor, fontSize: 11 } },
+      grid: { left: 54, right: 20, top: 34, bottom: 28 },
+      xAxis: { type: 'category', data: pts.map((p) => p.label), axisLabel: { color: textColor, fontSize: 10 }, axisLine: { lineStyle: { color: gridColor } } },
+      yAxis: { type: 'value', scale: true, axisLabel: { color: textColor, fontSize: 10, formatter: '${value}' }, splitLine: { lineStyle: { color: gridColor } } },
+      series: [
+        { name: 'p90 (Upside)', type: 'line', data: pts.map((p) => p.p90), showSymbol: false, lineStyle: { width: 1.5, color: '#10b981', type: 'dashed' } },
+        { name: 'p75', type: 'line', data: pts.map((p) => p.p75), showSymbol: false, lineStyle: { width: 1, color: '#34d399', opacity: 0.7 } },
+        { name: 'p50 (Median)', type: 'line', data: pts.map((p) => p.p50), showSymbol: true, symbolSize: 5, lineStyle: { width: 2.4, color: dark ? '#e0b973' : '#1e293b' } },
+        { name: 'p25', type: 'line', data: pts.map((p) => p.p25), showSymbol: false, lineStyle: { width: 1, color: '#fb7185', opacity: 0.7 } },
+        {
+          name: 'p10 (Downside)',
+          type: 'line',
+          data: pts.map((p) => p.p10),
+          showSymbol: false,
+          lineStyle: { width: 1.5, color: '#e11d48', type: 'dashed' },
+          markLine: mc?.atr_stop ? { symbol: 'none', silent: true, data: [{ yAxis: mc.atr_stop, lineStyle: { color: '#f97316', type: 'dotted' }, label: { formatter: `ATR Stop $${mc.atr_stop}`, color: '#f97316', fontSize: 10 } }] as never } : undefined,
+        },
+      ],
+    };
+  }, [mc, dark, textColor, gridColor]);
+
   return (
     <section className="space-y-5">
       <div>
@@ -157,13 +185,50 @@ export const RiskAnalyticsSection: React.FC<Props> = ({ data, dark }) => {
 
       {/* QuantStats Metrics Strip */}
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
-        <Tile label="Sharpe (5Y)" value={rp.sharpe_5y !== null ? rp.sharpe_5y.toFixed(2) : '—'} sub={`Rf = ${rp.risk_free_rate_pct}%`} />
-        <Tile label="Sortino (5Y)" value={rp.sortino_5y !== null ? rp.sortino_5y.toFixed(2) : '—'} sub="Downside adjusted" />
-        <Tile label="Calmar Ratio" value={rp.calmar_5y !== null ? rp.calmar_5y.toFixed(2) : '—'} sub="Return / Max DD" />
+        <Tile label="Sharpe (5Y)" tip="sharpe" symbol={data.symbol} onAsk={onAskMetric} value={rp.sharpe_5y !== null ? rp.sharpe_5y.toFixed(2) : '—'} sub={`Rf = ${rp.risk_free_rate_pct}%`} />
+        <Tile label="Sortino (5Y)" tip="sortino" symbol={data.symbol} onAsk={onAskMetric} value={rp.sortino_5y !== null ? rp.sortino_5y.toFixed(2) : '—'} sub="Downside adjusted" />
+        <Tile label="Calmar Ratio" tip="calmar" symbol={data.symbol} onAsk={onAskMetric} value={rp.calmar_5y !== null ? rp.calmar_5y.toFixed(2) : '—'} sub="Return / Max DD" />
         <Tile label="5Y Max Drawdown" value={fmtPct(rp.max_dd_5y_pct, false)} sub={`Ann. Vol ${rp.ann_volatility_5y_pct ?? '—'}%`} />
-        <Tile label="10% Stress (20D)" value={rp.stress_downside_20d_pct !== null ? `-${rp.stress_downside_20d_pct.toFixed(1)}%` : '—'} sub={`5D: -${rp.stress_downside_5d_pct ?? '—'}%`} />
+        <Tile label="10% Stress (20D)" tip="stress_10pct" symbol={data.symbol} onAsk={onAskMetric} value={rp.stress_downside_20d_pct !== null ? `-${rp.stress_downside_20d_pct.toFixed(1)}%` : '—'} sub={`5D: -${rp.stress_downside_5d_pct ?? '—'}%`} />
         <Tile label="10% Stress (60D)" value={rp.stress_downside_60d_pct !== null ? `-${rp.stress_downside_60d_pct.toFixed(1)}%` : '—'} sub="Worst decile" />
       </div>
+
+      {/* Monte Carlo 90-Day Probability Cone */}
+      {mc?.available && (
+        <div className="card-surface p-5 sm:p-6 space-y-3">
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+            <div>
+              <div className="flex items-center gap-2">
+                <TrendingUp className="w-4 h-4 text-[var(--accent-gold)]" />
+                <h3 className="font-serif-display text-2xl text-[var(--ink-primary)]">
+                  90-Day Monte Carlo Probability Cone
+                  <InfoTip id="monte_carlo" symbol={data.symbol} onAsk={onAskMetric} />
+                </h3>
+              </div>
+              <p className="text-xs text-[var(--ink-muted)]">
+                2,000 fat-tailed (Student-t) paths calibrated to trailing 1Y volatility with conservative drift
+              </p>
+            </div>
+            <div className="flex items-center gap-2 flex-wrap text-xs font-mono-num">
+              <span className="px-2.5 py-1 rounded-full bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30">
+                P(≥+15%): {mc.prob_up_15pct}%
+              </span>
+              <span className="px-2.5 py-1 rounded-full bg-rose-500/12 text-rose-700 dark:text-rose-300 border border-rose-500/30">
+                P(≤−15%): {mc.prob_down_15pct}%
+              </span>
+              {mc.prob_hit_atr_stop_pct !== null && mc.prob_hit_atr_stop_pct !== undefined && (
+                <span className="px-2.5 py-1 rounded-full bg-amber-500/12 text-amber-800 dark:text-amber-200 border border-amber-500/30">
+                  P(hit ATR stop): {mc.prob_hit_atr_stop_pct}%
+                </span>
+              )}
+            </div>
+          </div>
+          <EChartBox option={mcOption} height={270} />
+          <div className="text-[11px] font-mono-num text-[var(--ink-muted)]">
+            90D range (p10–p90): <strong className="text-[var(--ink-primary)]">{fmtPrice(mc.p10_90d)} – {fmtPrice(mc.p90_90d)}</strong> (median {fmtPrice(mc.p50_90d)})
+          </div>
+        </div>
+      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
         <div className="card-surface p-5 sm:p-6">
@@ -181,7 +246,10 @@ export const RiskAnalyticsSection: React.FC<Props> = ({ data, dark }) => {
           <div className="flex items-center justify-between gap-2 flex-wrap mb-1">
             <div className="flex items-center gap-2">
               <Gauge className="w-4 h-4 text-[var(--accent-gold)]" />
-              <h3 className="font-serif-display text-2xl text-[var(--ink-primary)]">5Y Historical P/S Band</h3>
+              <h3 className="font-serif-display text-2xl text-[var(--ink-primary)]">
+                5Y Historical P/S Band
+                <InfoTip id="valuation_bands" symbol={data.symbol} onAsk={onAskMetric} />
+              </h3>
             </div>
             {vb.available && (
               <span className="font-mono-num text-xs px-2.5 py-0.5 rounded-full bg-[var(--accent-gold-soft)] text-[var(--ink-primary)]">
@@ -214,9 +282,12 @@ export const RiskAnalyticsSection: React.FC<Props> = ({ data, dark }) => {
   );
 };
 
-const Tile: React.FC<{ label: string; value: string; sub?: string }> = ({ label, value, sub }) => (
+const Tile: React.FC<{ label: string; value: string; sub?: string; tip?: string; symbol?: string; onAsk?: (id: string) => void }> = ({ label, value, sub, tip, symbol, onAsk }) => (
   <div className="card-surface px-4 py-3">
-    <div className="text-[10px] uppercase tracking-wider text-[var(--ink-muted)]">{label}</div>
+    <div className="text-[10px] uppercase tracking-wider text-[var(--ink-muted)] inline-flex items-center">
+      {label}
+      {tip && <InfoTip id={tip} symbol={symbol} onAsk={onAsk} />}
+    </div>
     <div className="font-mono-num text-xl font-semibold text-[var(--ink-primary)] mt-0.5">{value}</div>
     {sub && <div className="text-[10px] text-[var(--ink-muted)]">{sub}</div>}
   </div>

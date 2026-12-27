@@ -3,6 +3,7 @@ import type * as echarts from 'echarts';
 import { Activity, Sparkles } from 'lucide-react';
 import type { AnalysisResponse, RegimeRow } from '../types';
 import { EChartBox } from './EChartBox';
+import { InfoTip } from './InfoTip';
 import { clsTone, fmtPct } from '../utils/format';
 
 interface Props {
@@ -171,12 +172,16 @@ export const MacroImpactSection: React.FC<Props> = ({ data, dark }) => {
         />
         <BetaCard
           title="10Y Yield Beta (+100 bps)"
+          tip="ols_beta_10y"
+          symbol={data.symbol}
           value={ols.beta_10y_per_100bps !== null ? `${ols.beta_10y_per_100bps > 0 ? '+' : ''}${ols.beta_10y_per_100bps.toFixed(1)}%` : '—'}
           tone={clsTone(ols.beta_10y_per_100bps)}
           desc={`Market-adjusted monthly move per +1.0% jump in 10Y yield (p=${ols.p_10y ?? '—'}).`}
         />
         <BetaCard
           title="Inflation Beta (+1 pp CPI)"
+          tip="ols_beta_cpi"
+          symbol={data.symbol}
           value={ols.beta_cpi_per_1pp !== null ? `${ols.beta_cpi_per_1pp > 0 ? '+' : ''}${ols.beta_cpi_per_1pp.toFixed(1)}%` : '—'}
           tone={clsTone(ols.beta_cpi_per_1pp)}
           desc={`Monthly excess move per +1.0 pp jump in CPI YoY (p=${ols.p_cpi ?? '—'}).`}
@@ -193,7 +198,10 @@ export const MacroImpactSection: React.FC<Props> = ({ data, dark }) => {
         <div className="lg:col-span-7 card-surface p-5 sm:p-6">
           <div className="flex items-center justify-between flex-wrap gap-2 mb-3">
             <div>
-              <h3 className="font-serif-display text-2xl text-[var(--ink-primary)]">Performance by Macro Regime</h3>
+              <h3 className="font-serif-display text-2xl text-[var(--ink-primary)]">
+                Performance by Macro Regime
+                <InfoTip id="effr_regime" symbol={data.symbol} />
+              </h3>
               <p className="text-xs text-[var(--ink-muted)]">
                 Median monthly returns &amp; S&amp;P 500 excess {ma.date_range ? `· ${ma.date_range}` : ''}
               </p>
@@ -290,9 +298,12 @@ const MacroTile: React.FC<{ label: string; value: string; sub?: string }> = ({ l
   </div>
 );
 
-const BetaCard: React.FC<{ title: string; value: string; desc: string; tone?: string }> = ({ title, value, desc, tone }) => (
+const BetaCard: React.FC<{ title: string; value: string; desc: string; tone?: string; tip?: string; symbol?: string }> = ({ title, value, desc, tone, tip, symbol }) => (
   <div className="card-surface p-4 flex flex-col gap-1">
-    <div className="text-[10px] uppercase tracking-wider text-[var(--ink-muted)] font-semibold">{title}</div>
+    <div className="text-[10px] uppercase tracking-wider text-[var(--ink-muted)] font-semibold inline-flex items-center">
+      {title}
+      {tip && <InfoTip id={tip} symbol={symbol} />}
+    </div>
     <div className={`font-mono-num text-2xl font-bold ${tone || 'text-[var(--ink-primary)]'}`}>{value}</div>
     <div className="text-[11px] text-[var(--ink-muted)] leading-snug">{desc}</div>
   </div>

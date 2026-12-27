@@ -171,6 +171,103 @@ export interface CompareItem {
   peer_pe_premium_flag?: boolean;
 }
 
+export interface AuthUser {
+  id: number;
+  email: string;
+  display_name: string;
+}
+
+export interface PortfolioDashboard {
+  accounts: {
+    id: number;
+    provider: string;
+    account_name: string;
+    owner_label: string;
+    cash_balance: number;
+    last_synced_at: string;
+  }[];
+  holdings: {
+    symbol: string;
+    name: string;
+    sector: string;
+    shares: number;
+    avg_cost: number | null;
+    price: number | null;
+    market_value: number;
+    weight_pct: number;
+    unrealized_pl: number | null;
+    unrealized_pl_pct: number | null;
+    accounts: string[];
+    action_zone: string;
+    buy_score: number | null;
+    sell_score: number | null;
+    days_to_earnings: number | null;
+    insider_signal: string | null;
+  }[];
+  summary: {
+    total_value: number;
+    equity_value: number;
+    cash_value: number;
+    cash_pct: number;
+    total_cost: number;
+    unrealized_pl: number;
+    unrealized_pl_pct: number;
+    top1_pct: number;
+    top3_pct: number;
+    imminent_earnings_count: number;
+  };
+  sector_weights: { sector: string; value: number; weight_pct: number }[];
+  optimizer: {
+    available: boolean;
+    portfolio_vol_pct?: number;
+    portfolio_sharpe?: number;
+    optimal_vol_pct?: number;
+    optimal_sharpe?: number;
+    high_correlation_pairs?: { a: string; b: string; corr: number }[];
+    allocation?: { symbol: string; current_pct: number; optimal_pct: number; delta_pct: number }[];
+  };
+}
+
+export interface SchwabStatus {
+  configured: boolean;
+  callback_url: string;
+  connections: {
+    id: number;
+    label: string;
+    owner_label: string;
+    last_synced_at: string | null;
+    status: string;
+    days_until_reauth: number;
+  }[];
+}
+
+export interface MonteCarloCone {
+  available: boolean;
+  paths?: number;
+  horizon_days?: number;
+  current_price?: number;
+  atr_stop?: number | null;
+  prob_up_15pct?: number;
+  prob_down_15pct?: number;
+  prob_hit_atr_stop_pct?: number | null;
+  p10_90d?: number;
+  p50_90d?: number;
+  p90_90d?: number;
+  points: { day: number; label: string; p10: number; p25: number; p50: number; p75: number; p90: number }[];
+}
+
+export interface FilingDiff {
+  available: boolean;
+  latest_form?: string;
+  latest_date?: string;
+  latest_url?: string;
+  prior_form?: string;
+  prior_date?: string;
+  prior_url?: string;
+  keyword_shifts?: { topic: string; latest: number; prior: number; delta: number }[];
+  new_sentences?: string[];
+}
+
 export interface DisciplineConfig {
   shares: string;
   costBasis: string;
@@ -333,6 +430,7 @@ export interface AnalysisResponse {
       };
       conversion_rates?: string[];
     };
+    filing_diff?: FilingDiff;
     quarterly_history: QuarterPoint[];
     recent_filings: { form: string; date: string; items: string }[];
   };
@@ -445,6 +543,7 @@ export interface AnalysisResponse {
     methodology?: string;
     horizons?: Record<string, BacktestHorizon>;
   };
+  monte_carlo?: MonteCarloCone;
   price_chart: {
     prices: { date: string; close: number; volume: number; sma50: number | null; sma200: number | null; atr_stop: number | null }[];
     milestones: { date: string; label: string; kind: string; detail: string }[];
@@ -588,7 +687,8 @@ export interface AnalysisResponse {
       ret_6m_pct: number | null;
     }[];
   };
-  news: { title: string; publisher: string; date: string | null; url: string | null }[];
+  news: { title: string; publisher: string; date: string | null; url: string | null; sentiment?: 'positive' | 'neutral' | 'negative'; sentiment_score?: number }[];
+  news_sentiment?: { score_100: number; label: 'Bullish' | 'Neutral' | 'Bearish'; positive_count: number; negative_count: number; neutral_count: number };
   seasonality: { month: string; avg_return_pct: number; win_rate_pct: number; samples: number }[];
   disclaimer: string;
 }

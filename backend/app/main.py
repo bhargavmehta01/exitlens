@@ -5,15 +5,46 @@ import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
 
 from app.services.analytics import analyze_ticker
+from app.services.auth import (
+    SESSION_COOKIE,
+    SESSION_TTL_SECONDS,
+    authenticate_user,
+    consume_oauth_state,
+    create_oauth_state,
+    delete_session,
+    get_optional_user,
+    init_auth_db,
+    register_user,
+    require_user,
+)
 from app.services.cache import get_cache
 from app.services.macro import MACRO_CACHE_KEY, get_macro_bundle
 from app.services.market_data import search_tickers
+from app.services.portfolio import (
+    create_manual_account,
+    delete_account,
+    delete_position,
+    get_portfolio_dashboard,
+    get_user_symbol_position,
+    import_schwab_csv,
+    init_portfolio_db,
+    upsert_manual_position,
+)
+from app.services.schwab import (
+    build_authorize_url,
+    delete_schwab_connection,
+    exchange_code_and_store,
+    get_schwab_status,
+    init_schwab_db,
+    sync_schwab_connection,
+)
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 logger = logging.getLogger(__name__)
@@ -22,24 +53,75 @@ logger = logging.getLogger(__name__)
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     get_cache()
+    init_auth_db()
+    init_portfolio_db()
+    init_schwab_db()
     yield
 
 
-app = FastAPI(title="ExitLens API", version="2.1.0", lifespan=lifespan)
+app = FastAPI(title="ExitLens API", version="3.0.0", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
-    allow_credentials=False,
-    allow_methods=["GET", "HEAD"],
+    allow_credentials=True,
+    allow_methods=["GET", "POST", "DELETE", "HEAD"],
     allow_headers=["*"],
 )
 
 
+def _set_session_cookie(response: Response, request: Request, token: str) -> None:
+    proto = request.headers.get("x-forwarded-proto", request.url.scheme)
+    is_secure = proto == "https"
+    response.set_cookie(
+        key=SESSION_COOKIE,
+        value=token,
+        max_age=SESSION_TTL_SECONDS,
+        httponly=True,
+        samesite="lax",
+        secure=is_secure,
+        path="/",
+    )
+
+
+class AuthRegisterBody(BaseModel):
+    email: str
+    password: str
+    display_name: str = ""
+
+
+class AuthLoginBody(BaseModel):
+    email: str
+    password: str
+
+
+class ManualAccountBody(BaseModel):
+    account_name: str
+    owner_label: str = "Mine"
+    cash_balance: float = 0.0
+
+
+class ManualPositionBody(BaseModel):
+    account_id: int
+    symbol: str
+    quantity: float
+    avg_cost: float | None = None
+    entry_date: str | None = None
+    target_return_pct: float | None = None
+    loss_limit_pct: float | None = None
+
+
+class SchwabStartBody(BaseModel):
+    label: str = "Schwab"
+    owner_label: str = "Mine"
+
+
+# --- Public Research Endpoints ---
+
 @app.get("/api/health")
 def health():
     cache = get_cache()
-    return {"status": "ok", "version": "2.1.0", "macro_cached": cache.has_key(MACRO_CACHE_KEY)}
+    return {"status": "ok", "version": "3.0.0", "macro_cached": cache.has_key(MACRO_CACHE_KEY)}
 
 
 @app.get("/api/search")
@@ -115,6 +197,154 @@ def compare(tickers: str = Query(..., description="Comma-separated tickers, max 
         except Exception as exc:
             items.append({"symbol": sym, "error": str(exc)})
     return {"items": items}
+
+
+# --- Private Auth Endpoints ---
+
+@app.get("/api/auth/me")
+def auth_me(request: Request):
+    user = get_optional_user(request)
+    return {"authenticated": bool(user), "user": user}
+
+
+@app.post("/api/auth/register")
+def auth_register(body: AuthRegisterBody, request: Request, response: Response):
+    try:
+        user, token = register_user(body.email, body.password, body.display_name)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    _set_session_cookie(response, request, token)
+    return {"authenticated": True, "user": user}
+
+
+@app.post("/api/auth/login")
+def auth_login(body: AuthLoginBody, request: Request, response: Response):
+    try:
+        user, token = authenticate_user(body.email, body.password)
+    except ValueError as exc:
+        raise HTTPException(status_code=401, detail=str(exc))
+    _set_session_cookie(response, request, token)
+    return {"authenticated": True, "user": user}
+
+
+@app.post("/api/auth/logout")
+def auth_logout(request: Request, response: Response):
+    delete_session(request.cookies.get(SESSION_COOKIE))
+    response.delete_cookie(SESSION_COOKIE, path="/")
+    return {"ok": True}
+
+
+# --- Private Portfolio Endpoints (Strictly Authenticated & Per-User Isolated) ---
+
+@app.get("/api/portfolio")
+def portfolio_dashboard(user: dict = Depends(require_user)):
+    return get_portfolio_dashboard(user["id"], analyze_ticker)
+
+
+@app.get("/api/portfolio/position/{symbol}")
+def portfolio_symbol_lookup(symbol: str, user: dict = Depends(require_user)):
+    return get_user_symbol_position(user["id"], symbol)
+
+
+@app.post("/api/portfolio/import-csv")
+async def portfolio_import_csv(
+    file: UploadFile = File(...),
+    account_name: str = Form("Schwab Account"),
+    owner_label: str = Form("Mine"),
+    user: dict = Depends(require_user),
+):
+    raw = await file.read()
+    if len(raw) > 5 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="CSV file too large (max 5MB).")
+    try:
+        text = raw.decode("utf-8-sig", errors="replace")
+        return import_schwab_csv(user["id"], text, account_name, owner_label)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/portfolio/accounts")
+def portfolio_create_account(body: ManualAccountBody, user: dict = Depends(require_user)):
+    aid = create_manual_account(user["id"], body.account_name, body.owner_label, body.cash_balance)
+    return {"id": aid}
+
+
+@app.delete("/api/portfolio/accounts/{account_id}")
+def portfolio_delete_account(account_id: int, user: dict = Depends(require_user)):
+    delete_account(user["id"], account_id)
+    return {"ok": True}
+
+
+@app.post("/api/portfolio/positions")
+def portfolio_upsert_position(body: ManualPositionBody, user: dict = Depends(require_user)):
+    try:
+        upsert_manual_position(
+            user["id"],
+            body.account_id,
+            body.symbol,
+            body.quantity,
+            body.avg_cost,
+            body.entry_date,
+            body.target_return_pct,
+            body.loss_limit_pct,
+        )
+        return {"ok": True}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.delete("/api/portfolio/positions/{position_id}")
+def portfolio_delete_position(position_id: int, user: dict = Depends(require_user)):
+    delete_position(user["id"], position_id)
+    return {"ok": True}
+
+
+# --- Official Charles Schwab OAuth2 Endpoints ---
+
+@app.get("/api/schwab/status")
+def schwab_status(user: dict = Depends(require_user)):
+    return get_schwab_status(user["id"])
+
+
+@app.post("/api/schwab/connect/start")
+def schwab_connect_start(body: SchwabStartBody, user: dict = Depends(require_user)):
+    state = create_oauth_state(user["id"], body.label, body.owner_label)
+    try:
+        url = build_authorize_url(state)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return {"authorize_url": url}
+
+
+@app.get("/api/schwab/callback")
+def schwab_callback(code: str = Query(...), state: str = Query(...)):
+    meta = consume_oauth_state(state)
+    if not meta:
+        return RedirectResponse(url="/?tab=portfolio&schwab=invalid_state")
+    try:
+        conn_id = exchange_code_and_store(meta["user_id"], code, meta["label"], meta["owner_label"])
+        sync_schwab_connection(meta["user_id"], conn_id)
+        return RedirectResponse(url="/?tab=portfolio&schwab=connected")
+    except Exception as exc:
+        logger.exception("Schwab OAuth callback failed")
+        return RedirectResponse(url=f"/?tab=portfolio&schwab=error")
+
+
+@app.post("/api/schwab/sync/{conn_id}")
+def schwab_sync(conn_id: int, user: dict = Depends(require_user)):
+    try:
+        return sync_schwab_connection(user["id"], conn_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:
+        logger.exception("Schwab sync failed")
+        raise HTTPException(status_code=502, detail=f"Schwab sync failed: {exc}")
+
+
+@app.delete("/api/schwab/connections/{conn_id}")
+def schwab_delete_conn(conn_id: int, user: dict = Depends(require_user)):
+    delete_schwab_connection(user["id"], conn_id)
+    return {"ok": True}
 
 
 # Serve compiled frontend static assets in production

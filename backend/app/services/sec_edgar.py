@@ -585,9 +585,94 @@ def _extract_insider_trading(cik: str, recent: dict[str, Any]) -> dict[str, Any]
     }
 
 
+def _extract_filing_diff(cik: str, recent: dict[str, Any]) -> dict[str, Any]:
+    """Quarter-over-quarter 10-Q/10-K risk & tone redline diff (edgartools-inspired)."""
+    forms = recent.get("form", [])
+    idxs = [i for i, f in enumerate(forms) if f in ("10-Q", "10-K")][:2]
+    if len(idxs) < 2:
+        return {"available": False}
+
+    def _fetch_text(i: int) -> tuple[str, str, str, str]:
+        form = forms[i]
+        fdate = recent["filingDate"][i]
+        acc = recent["accessionNumber"][i].replace("-", "")
+        doc = recent["primaryDocument"][i]
+        url = f"https://www.sec.gov/Archives/edgar/data/{int(cik)}/{acc}/{doc}"
+        with httpx.Client(timeout=15.0, headers=_sec_headers()) as client:
+            resp = client.get(url)
+            if resp.status_code != 200:
+                return form, fdate, url, ""
+            raw = resp.text[:2_500_000]
+        cleaned = re.sub(r"<(script|style)[^>]*>.*?</\1>", " ", raw, flags=re.I | re.S)
+        txt = " ".join(html.unescape(re.sub(r"<[^>]+>", " ", cleaned)).split())
+        return form, fdate, url, txt
+
+    try:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            f_latest = pool.submit(_fetch_text, idxs[0])
+            f_prior = pool.submit(_fetch_text, idxs[1])
+            l_form, l_date, l_url, l_txt = f_latest.result()
+            p_form, p_date, p_url, p_txt = f_prior.result()
+    except Exception as exc:
+        logger.warning("Filing diff failed for CIK %s: %s", cik, exc)
+        return {"available": False}
+
+    if not l_txt or not p_txt:
+        return {"available": False}
+
+    topics = [
+        ("Slowdown / Deceleration", r"\b(?:slowdown|decelerat\w+|softness|elongated sales)\b"),
+        ("Pricing / Discounts", r"\b(?:pricing pressure|discount\w+|price competition)\b"),
+        ("Competition", r"\b(?:competit\w+)\b"),
+        ("Macro / Inflation / Rates", r"\b(?:macroeconomic|inflation|interest rates?)\b"),
+        ("Tariffs / Trade / Export", r"\b(?:tariffs?|export control\w*|trade restriction\w*)\b"),
+        ("AI / Artificial Intelligence", r"\b(?:artificial intelligence|\bai\b)\b"),
+        ("Backlog / RPO", r"\b(?:remaining performance obligations?|backlog)\b"),
+        ("Cybersecurity / Outages", r"\b(?:cybersecurity|outages?|security breach\w*)\b"),
+    ]
+    shifts = []
+    for label, pat in topics:
+        c_new = len(re.findall(pat, l_txt, re.I))
+        c_old = len(re.findall(pat, p_txt, re.I))
+        shifts.append({"topic": label, "latest": c_new, "prior": c_old, "delta": c_new - c_old})
+
+    def _norm(s: str) -> str:
+        return re.sub(r"[^a-z0-9]+", " ", s.lower()).strip()[:90]
+
+    prior_fps = {_norm(s) for s in re.split(r"(?<=[.!?]) +", p_txt) if len(s) > 50}
+    watch_pat = re.compile(
+        r"slowdown|decelerat|pricing pressure|elongated|tariff|export control|outage|litigation|impairment|restructur|backlog|commitments? of \$",
+        re.I,
+    )
+    new_sents = []
+    seen = set()
+    for s in re.split(r"(?<=[.!?]) +", l_txt):
+        s_clean = s.strip()
+        if not (65 < len(s_clean) < 420) or not watch_pat.search(s_clean):
+            continue
+        fp = _norm(s_clean)
+        if fp in prior_fps or fp in seen:
+            continue
+        seen.add(fp)
+        new_sents.append(s_clean)
+    new_sents.sort(key=lambda s: ("$" not in s and "%" not in s, len(s)))
+
+    return {
+        "available": True,
+        "latest_form": l_form,
+        "latest_date": l_date,
+        "latest_url": l_url,
+        "prior_form": p_form,
+        "prior_date": p_date,
+        "prior_url": p_url,
+        "keyword_shifts": shifts,
+        "new_sentences": new_sents[:5],
+    }
+
+
 def fetch_sec_financials(ticker: str, force_refresh: bool = False) -> dict[str, Any] | None:
     sym = ticker.upper().strip()
-    cache_key = f"sec_data_v2_{sym}"
+    cache_key = f"sec_data_v3_{sym}"
     cache = get_cache()
     if not force_refresh:
         cached = cache.get(cache_key)
@@ -825,8 +910,9 @@ def fetch_sec_financials(ticker: str, force_refresh: bool = False) -> dict[str, 
     # Point-in-time filing snapshots for look-ahead-free backtest
     pit_filings = _build_point_in_time_filings(us_gaap)
 
-    # Fetch 10-Q/10-K verbatim excerpts & Form 4 open-market insider trades
+    # Fetch 10-Q/10-K verbatim excerpts, QoQ redline diff & Form 4 open-market insider trades
     excerpts = _extract_filing_excerpts(cik, recent) if forms else {"available": False}
+    filing_diff = _extract_filing_diff(cik, recent) if forms else {"available": False}
     insiders = _extract_insider_trading(cik, recent) if forms else {"available": False, "signal": "neutral", "transactions": []}
 
     result = sanitize_json(
@@ -840,6 +926,7 @@ def fetch_sec_financials(ticker: str, force_refresh: bool = False) -> dict[str, 
             "point_in_time_filings": pit_filings,
             "follow_the_money": follow_money,
             "filing_excerpts": excerpts,
+            "filing_diff": filing_diff,
             "insiders": insiders,
             "earnings_8k_dates": sorted(set(earnings_8k_dates), reverse=True)[:28],
             "recent_filings": recent_filings,

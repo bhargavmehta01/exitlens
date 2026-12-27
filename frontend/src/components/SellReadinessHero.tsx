@@ -2,10 +2,12 @@ import React from 'react';
 import { AlertTriangle, Calendar, ExternalLink, TrendingDown, TrendingUp } from 'lucide-react';
 import type { AnalysisResponse, DisciplineConfig } from '../types';
 import { clsTone, fmtMoney, fmtPct, fmtPrice } from '../utils/format';
+import { InfoTip } from './InfoTip';
 
 interface Props {
   data: AnalysisResponse;
   discipline?: DisciplineConfig;
+  onAskMetric?: (id: string) => void;
 }
 
 const TIER_STYLES = {
@@ -15,7 +17,7 @@ const TIER_STYLES = {
   emerald: { ring: '#059669', badge: 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 border-emerald-500/30' },
 };
 
-export const SellReadinessHero: React.FC<Props> = ({ data, discipline }) => {
+export const SellReadinessHero: React.FC<Props> = ({ data, discipline, onAskMetric }) => {
   const { company, quote, sell_readiness: sr, buy_readiness: br, earnings_playbook, technicals, high_52w_synthesis: h52 } = data;
   const style = TIER_STYLES[sr.color] || TIER_STYLES.slate;
   const nxt = earnings_playbook.next_earnings;
@@ -53,6 +55,7 @@ export const SellReadinessHero: React.FC<Props> = ({ data, discipline }) => {
               <div className="flex items-center gap-2 flex-wrap mt-2">
                 <span className="px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-[var(--bg-subtle)] text-[var(--ink-primary)] border border-[var(--border-subtle)]">
                   52W × Quality: <strong>{h52.label}</strong>
+                  <InfoTip id="high_52w_quality" symbol={company.symbol} onAsk={onAskMetric} />
                 </span>
                 {targetHit && (
                   <span className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-amber-500/15 text-amber-800 dark:text-amber-200 border border-amber-500/35">
@@ -62,6 +65,7 @@ export const SellReadinessHero: React.FC<Props> = ({ data, discipline }) => {
                 {data.business_model.competitive_moat.peer_pe_premium_flag && (
                   <span className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-rose-500/12 text-rose-700 dark:text-rose-300 border border-rose-500/30">
                     Fwd P/E {data.business_model.competitive_moat.fpe_vs_peer_ratio}x Peers
+                    <InfoTip id="peer_pe_flag" symbol={company.symbol} onAsk={onAskMetric} />
                   </span>
                 )}
               </div>
@@ -111,8 +115,10 @@ export const SellReadinessHero: React.FC<Props> = ({ data, discipline }) => {
       <div className="lg:col-span-5 card-surface p-6 flex flex-col gap-4">
         <div className="flex items-start justify-between gap-3">
           <div>
-            <div className="text-[11px] uppercase tracking-[0.12em] text-[var(--ink-muted)] font-semibold">
+            <div className="text-[11px] uppercase tracking-[0.12em] text-[var(--ink-muted)] font-semibold flex items-center">
               Dual Entry / Exit Verdict
+              <InfoTip id="buy_score" symbol={company.symbol} onAsk={onAskMetric} />
+              <InfoTip id="sell_score" symbol={company.symbol} onAsk={onAskMetric} />
             </div>
             <div className={`inline-block mt-1.5 px-3 py-1 rounded-full text-xs font-semibold border ${style.badge}`}>
               {br.action_zone}

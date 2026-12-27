@@ -3,6 +3,7 @@ import type * as echarts from 'echarts';
 import { History, Info } from 'lucide-react';
 import type { AnalysisResponse } from '../types';
 import { EChartBox } from './EChartBox';
+import { InfoTip } from './InfoTip';
 import { clsTone, fmtPct, fmtPrice } from '../utils/format';
 
 interface Props {
@@ -129,6 +130,7 @@ export const BacktestSection: React.FC<Props> = ({ data, dark }) => {
           </span>
           <h2 className="font-serif-display text-3xl text-[var(--ink-primary)] mt-0.5">
             Would Following ExitLens Have Helped?
+            <InfoTip id="backtest_pit" symbol={data.symbol} />
           </h2>
         </div>
 

@@ -3,15 +3,17 @@ import type * as echarts from 'echarts';
 import { Activity, AlertCircle, CheckCircle2, ExternalLink, Layers, Newspaper, ShieldAlert } from 'lucide-react';
 import type { AnalysisResponse } from '../types';
 import { EChartBox } from './EChartBox';
+import { InfoTip } from './InfoTip';
 import { clsTone, fmtMoney, fmtPct, fmtPrice } from '../utils/format';
 
 interface Props {
   data: AnalysisResponse;
   dark: boolean;
+  onAskMetric?: (id: string) => void;
 }
 
-export const EarningsBacklogSection: React.FC<Props> = ({ data, dark }) => {
-  const { earnings_playbook: ep, unclaimed_revenue: ur, insiders, anomalies, news } = data;
+export const EarningsBacklogSection: React.FC<Props> = ({ data, dark, onAskMetric }) => {
+  const { earnings_playbook: ep, unclaimed_revenue: ur, insiders, anomalies, news, news_sentiment } = data;
   const textColor = dark ? '#94a3b8' : '#64748b';
   const gridColor = dark ? 'rgba(148,163,184,0.12)' : 'rgba(30,41,59,0.08)';
 
@@ -66,7 +68,11 @@ export const EarningsBacklogSection: React.FC<Props> = ({ data, dark }) => {
         <div className="card-surface p-5 sm:p-6 space-y-3">
           <div className="flex items-center gap-2">
             <Layers className="w-4 h-4 text-[var(--accent-gold)]" />
-            <h3 className="font-serif-display text-2xl text-[var(--ink-primary)]">Order Book (RPO) &amp; Book-to-Bill</h3>
+            <h3 className="font-serif-display text-2xl text-[var(--ink-primary)]">
+              Order Book (RPO) &amp; Book-to-Bill
+              <InfoTip id="rpo" symbol={data.symbol} onAsk={onAskMetric} />
+              <InfoTip id="book_to_bill" symbol={data.symbol} onAsk={onAskMetric} />
+            </h3>
           </div>
           <div className={`rounded-xl border p-3 text-xs ${ur.verdict === 'building' ? 'bg-emerald-500/12 border-emerald-500/35 text-emerald-800 dark:text-emerald-200' : ur.verdict === 'decelerating' ? 'bg-rose-500/12 border-rose-500/35 text-rose-800 dark:text-rose-200' : 'subtle-surface'}`}>
             <div className="font-semibold flex items-center gap-1.5">
@@ -117,7 +123,10 @@ export const EarningsBacklogSection: React.FC<Props> = ({ data, dark }) => {
             <div>
               <div className="flex items-center gap-2">
                 <ShieldAlert className="w-4 h-4 text-[var(--accent-gold)]" />
-                <h3 className="font-serif-display text-2xl text-[var(--ink-primary)]">SEC Form 4 Insider Trading</h3>
+                <h3 className="font-serif-display text-2xl text-[var(--ink-primary)]">
+                  SEC Form 4 Insider Trading
+                  <InfoTip id="form4_insiders" symbol={data.symbol} onAsk={onAskMetric} />
+                </h3>
               </div>
               <p className="text-xs text-[var(--ink-muted)] mt-0.5">{insiders.summary}</p>
             </div>
@@ -167,7 +176,10 @@ export const EarningsBacklogSection: React.FC<Props> = ({ data, dark }) => {
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
               <Activity className="w-4 h-4 text-sky-500" />
-              <h3 className="font-serif-display text-2xl text-[var(--ink-primary)]">ML Volume Anomalies</h3>
+              <h3 className="font-serif-display text-2xl text-[var(--ink-primary)]">
+                ML Volume Anomalies
+                <InfoTip id="ml_anomalies" symbol={data.symbol} onAsk={onAskMetric} />
+              </h3>
             </div>
             <span className="font-mono-num text-[10px] px-2 py-0.5 rounded-full bg-[var(--bg-subtle)] text-[var(--ink-muted)]">
               {anomalies.recent_count_30d} in last 30d
@@ -193,18 +205,38 @@ export const EarningsBacklogSection: React.FC<Props> = ({ data, dark }) => {
         </div>
       </div>
 
-      {/* News */}
+      {/* News with Financial Sentiment Scoring */}
       <div className="card-surface p-5 sm:p-6">
-        <div className="flex items-center gap-2 mb-3">
-          <Newspaper className="w-4 h-4 text-[var(--accent-gold)]" />
-          <h3 className="font-serif-display text-2xl text-[var(--ink-primary)]">Recent Catalysts &amp; Headlines</h3>
+        <div className="flex items-center justify-between flex-wrap gap-2 mb-3">
+          <div className="flex items-center gap-2">
+            <Newspaper className="w-4 h-4 text-[var(--accent-gold)]" />
+            <h3 className="font-serif-display text-2xl text-[var(--ink-primary)]">Recent Catalysts &amp; Headline Sentiment</h3>
+          </div>
+          {news_sentiment && (
+            <span className={`px-2.5 py-0.5 rounded-full text-xs font-semibold border font-mono-num ${
+              news_sentiment.label === 'Bullish'
+                ? 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 border-emerald-500/30'
+                : news_sentiment.label === 'Bearish'
+                  ? 'bg-rose-500/12 text-rose-700 dark:text-rose-300 border-rose-500/30'
+                  : 'bg-[var(--bg-subtle)] text-[var(--ink-muted)] border-[var(--border-subtle)]'
+            }`}>
+              {news_sentiment.label} ({news_sentiment.score_100 > 0 ? '+' : ''}{news_sentiment.score_100}) · {news_sentiment.positive_count}+ / {news_sentiment.negative_count}−
+            </span>
+          )}
         </div>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           {news.slice(0, 6).map((n, i) => (
             <a key={i} href={n.url || '#'} target="_blank" rel="noreferrer" className="subtle-surface p-3 hover:border-[var(--accent-gold)]/50 transition flex items-start justify-between gap-2 text-xs">
               <div>
                 <div className="font-medium text-[var(--ink-primary)] leading-snug">{n.title}</div>
-                <div className="text-[10px] text-[var(--ink-muted)] mt-1 font-mono-num">{n.publisher} {n.date ? `· ${n.date}` : ''}</div>
+                <div className="text-[10px] text-[var(--ink-muted)] mt-1 font-mono-num flex items-center gap-2">
+                  <span>{n.publisher} {n.date ? `· ${n.date}` : ''}</span>
+                  {n.sentiment && n.sentiment !== 'neutral' && (
+                    <span className={`px-1.5 rounded uppercase text-[9px] font-semibold ${n.sentiment === 'positive' ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300' : 'bg-rose-500/15 text-rose-700 dark:text-rose-300'}`}>
+                      {n.sentiment}
+                    </span>
+                  )}
+                </div>
               </div>
               <ExternalLink className="w-3.5 h-3.5 shrink-0 opacity-40" />
             </a>

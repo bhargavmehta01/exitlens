@@ -464,6 +464,7 @@ def _build_quarters_and_business_model(
         },
         "follow_the_money": sec.get("follow_the_money", {"available": False}) if sec else {"available": False},
         "filing_excerpts": sec.get("filing_excerpts", {"available": False}) if sec else {"available": False},
+        "filing_diff": sec.get("filing_diff", {"available": False}) if sec else {"available": False},
         "quarterly_history": enriched_q[-16:],
         "tags_used": sec.get("tags_used") if sec else None,
         "recent_filings": sec.get("recent_filings", [])[:8] if sec else [],
@@ -1488,10 +1489,117 @@ def _compute_dual_timing_and_lenses(
     return sell_readiness, buy_readiness, lenses, q_52
 
 
+def _compute_monte_carlo_cone(prices: list[dict[str, Any]], atr_stop: float | None) -> dict[str, Any]:
+    """Deterministic Student-t Monte Carlo 90-day (~63 trading days) probability cone."""
+    if len(prices) < 60:
+        return {"available": False, "points": []}
+    closes = np.array([float(p["close"]) for p in prices[-252:]], dtype=float)
+    last_px = float(closes[-1])
+    log_rets = np.diff(np.log(np.maximum(closes, 1e-6)))
+    # Conservatively shrink drift toward 0 so recent spikes aren't blindly extrapolated
+    mu = float(np.mean(log_rets)) * 0.3
+    sigma = float(np.std(log_rets, ddof=1))
+    if sigma <= 1e-6:
+        return {"available": False, "points": []}
+
+    n_paths = 2000
+    horizon = 63
+    rng = np.random.default_rng(42)
+    df = 5.0
+    # Student-t scaled to unit variance: std(t_df) = sqrt(df/(df-2))
+    scale = math.sqrt((df - 2.0) / df)
+    shocks = rng.standard_t(df, size=(n_paths, horizon)) * scale
+    sim_rets = mu + sigma * shocks
+    paths = last_px * np.exp(np.cumsum(sim_rets, axis=1))
+    paths = np.column_stack([np.full(n_paths, last_px), paths])
+
+    sample_days = [0, 5, 10, 15, 21, 28, 35, 42, 49, 56, 63]
+    points = []
+    for d in sample_days:
+        col = paths[:, d]
+        points.append(
+            {
+                "day": d,
+                "label": "Now" if d == 0 else f"+{d}d",
+                "p10": round(float(np.percentile(col, 10)), 2),
+                "p25": round(float(np.percentile(col, 25)), 2),
+                "p50": round(float(np.percentile(col, 50)), 2),
+                "p75": round(float(np.percentile(col, 75)), 2),
+                "p90": round(float(np.percentile(col, 90)), 2),
+            }
+        )
+
+    final = paths[:, -1]
+    prob_up15 = round(float(np.mean(final >= last_px * 1.15) * 100.0), 1)
+    prob_dn15 = round(float(np.mean(final <= last_px * 0.85) * 100.0), 1)
+    prob_hit_atr = None
+    if atr_stop and atr_stop > 0 and atr_stop < last_px:
+        prob_hit_atr = round(float(np.mean(np.min(paths, axis=1) <= atr_stop) * 100.0), 1)
+
+    return {
+        "available": True,
+        "paths": n_paths,
+        "horizon_days": horizon,
+        "current_price": round(last_px, 2),
+        "atr_stop": round(atr_stop, 2) if atr_stop else None,
+        "prob_up_15pct": prob_up15,
+        "prob_down_15pct": prob_dn15,
+        "prob_hit_atr_stop_pct": prob_hit_atr,
+        "p10_90d": points[-1]["p10"],
+        "p50_90d": points[-1]["p50"],
+        "p90_90d": points[-1]["p90"],
+        "points": points,
+    }
+
+
+def _score_news_sentiment(news_items: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """Lightweight financial lexicon headline sentiment scorer (FinGPT-inspired zero-GPU fallback)."""
+    pos_words = {
+        "beat", "beats", "surge", "surges", "surging", "soar", "soars", "rally", "rallies", "upgrade",
+        "upgraded", "outperform", "buy", "bullish", "record", "raises", "raised", "growth", "accelerat",
+        "strong", "profit", "wins", "win", "deal", "contract", "partnership", "breakout", "gains", "gain",
+    }
+    neg_words = {
+        "miss", "misses", "missed", "plunge", "plunges", "drop", "drops", "fall", "falls", "downgrade",
+        "downgraded", "underperform", "sell", "bearish", "cuts", "cut", "lowers", "lowered", "slowdown",
+        "slows", "warning", "lawsuit", "investigation", "outage", "breach", "loss", "decline", "weak",
+    }
+    annotated = []
+    pos_c = neg_c = neu_c = 0
+    total_score = 0.0
+    for item in news_items:
+        title = (item.get("title") or "").lower()
+        tokens = set(title.replace(",", " ").replace(".", " ").replace(":", " ").replace("'", " ").split())
+        p_hit = sum(1 for w in pos_words if w in tokens or any(t.startswith(w) for t in tokens if len(w) >= 6))
+        n_hit = sum(1 for w in neg_words if w in tokens or any(t.startswith(w) for t in tokens if len(w) >= 6))
+        raw = p_hit - n_hit
+        if raw > 0:
+            sent, sc = "positive", min(1.0, raw * 0.45)
+            pos_c += 1
+        elif raw < 0:
+            sent, sc = "negative", max(-1.0, raw * 0.45)
+            neg_c += 1
+        else:
+            sent, sc = "neutral", 0.0
+            neu_c += 1
+        total_score += sc
+        annotated.append({**item, "sentiment": sent, "sentiment_score": round(sc, 2)})
+
+    agg = round((total_score / len(annotated)) * 100.0) if annotated else 0
+    label = "Bullish" if agg >= 18 else "Bearish" if agg <= -18 else "Neutral"
+    return annotated, {
+        "score_100": agg,
+        "label": label,
+        "positive_count": pos_c,
+        "negative_count": neg_c,
+        "neutral_count": neu_c,
+    }
+
+
 def analyze_ticker(symbol: str, force_refresh: bool = False) -> dict[str, Any]:
     sym = symbol.upper().strip()
     cache = get_cache()
-    ck = f"analysis_v3_{sym}"
+    ck = f"analysis_v4_{sym}"
     if not force_refresh:
         cached = cache.get(ck)
         if cached:
@@ -1546,6 +1654,8 @@ def analyze_ticker(symbol: str, force_refresh: bool = False) -> dict[str, Any]:
 
     pit_filings = sec.get("point_in_time_filings", []) if sec else []
     backtest = run_point_in_time_backtest(market["prices"], pit_filings, macro.get("monthly", []))
+    monte_carlo = _compute_monte_carlo_cone(market["prices"], technicals["atr_stops"].get("balanced"))
+    news_annotated, news_sentiment = _score_news_sentiment(market.get("news", []))
 
     forward_eps = None
     if info.get("forward_pe") and info["forward_pe"] > 0:
@@ -1629,6 +1739,7 @@ def analyze_ticker(symbol: str, force_refresh: bool = False) -> dict[str, Any]:
             "anomalies": anomalies,
             "insiders": insiders,
             "backtest": backtest,
+            "monte_carlo": monte_carlo,
             "price_chart": {
                 "prices": price_series,
                 "milestones": macro.get("milestones", []),
@@ -1643,7 +1754,8 @@ def analyze_ticker(symbol: str, force_refresh: bool = False) -> dict[str, Any]:
             "earnings_playbook": earnings_pb,
             "unclaimed_revenue": unclaimed,
             "peer_pulse": peer_pulse,
-            "news": market.get("news", []),
+            "news": news_annotated,
+            "news_sentiment": news_sentiment,
             "seasonality": seasonality,
             "disclaimer": (
                 "ExitLens is for educational and analytical research only using public SEC EDGAR, NYFed, BLS, and market data. "

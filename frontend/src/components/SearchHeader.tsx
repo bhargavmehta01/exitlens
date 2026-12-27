@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Bookmark, Moon, RefreshCw, Search, Sun, Target } from 'lucide-react';
+import { Bookmark, HelpCircle, LogOut, Moon, RefreshCw, Search, Sun, Target, User } from 'lucide-react';
 import { searchStocks } from '../api';
-import type { SearchResult } from '../types';
+import type { AuthUser, SearchResult } from '../types';
 
 const QUICK_TICKERS = [
   { symbol: 'NET', label: 'Cloudflare' },
@@ -17,10 +17,14 @@ interface SearchHeaderProps {
   loading: boolean;
   dark: boolean;
   watchlistCount: number;
+  user: AuthUser | null;
   onToggleDark: () => void;
   onSelectSymbol: (sym: string, refresh?: boolean) => void;
   onOpenWatchlist: () => void;
   onJumpDiscipline: () => void;
+  onOpenGuide: () => void;
+  onOpenAuth: () => void;
+  onLogout: () => void;
 }
 
 export const SearchHeader: React.FC<SearchHeaderProps> = ({
@@ -28,10 +32,14 @@ export const SearchHeader: React.FC<SearchHeaderProps> = ({
   loading,
   dark,
   watchlistCount,
+  user,
   onToggleDark,
   onSelectSymbol,
   onOpenWatchlist,
   onJumpDiscipline,
+  onOpenGuide,
+  onOpenAuth,
+  onLogout,
 }) => {
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<SearchResult[]>([]);
@@ -151,10 +159,14 @@ export const SearchHeader: React.FC<SearchHeaderProps> = ({
             )}
           </div>
 
-          <div className="flex items-center gap-2 ml-auto">
+          <div className="flex items-center gap-1.5 ml-auto">
+            <button onClick={onOpenGuide} className="px-2.5 py-2 rounded-xl text-xs font-medium border bg-[var(--bg-card)] border-[var(--border-subtle)] text-[var(--ink-muted)] hover:text-[var(--ink-primary)] flex items-center gap-1 cursor-pointer" title="Understand any metric">
+              <HelpCircle className="w-3.5 h-3.5 text-[var(--accent-gold)]" />
+              <span className="hidden lg:inline">Guide</span>
+            </button>
             <button
               onClick={onOpenWatchlist}
-              className="px-3 py-2 rounded-xl text-xs font-medium border bg-[var(--bg-card)] border-[var(--border-subtle)] text-[var(--ink-primary)] hover:border-[var(--accent-gold)]/50 flex items-center gap-1.5 transition cursor-pointer"
+              className="px-2.5 py-2 rounded-xl text-xs font-medium border bg-[var(--bg-card)] border-[var(--border-subtle)] text-[var(--ink-primary)] hover:border-[var(--accent-gold)]/50 flex items-center gap-1.5 transition cursor-pointer"
             >
               <Bookmark className="w-3.5 h-3.5 text-[var(--accent-gold)]" />
               <span className="hidden md:inline">Compare</span>
@@ -162,11 +174,23 @@ export const SearchHeader: React.FC<SearchHeaderProps> = ({
             </button>
             <button
               onClick={onJumpDiscipline}
-              className="px-3 py-2 rounded-xl text-xs font-medium border bg-[var(--bg-card)] border-[var(--border-subtle)] text-[var(--ink-muted)] hover:text-[var(--ink-primary)] flex items-center gap-1.5 transition cursor-pointer"
+              className="px-2.5 py-2 rounded-xl text-xs font-medium border bg-[var(--bg-card)] border-[var(--border-subtle)] text-[var(--ink-muted)] hover:text-[var(--ink-primary)] flex items-center gap-1.5 transition cursor-pointer"
             >
               <Target className="w-3.5 h-3.5" />
-              <span className="hidden md:inline">Discipline</span>
+              <span className="hidden xl:inline">Discipline</span>
             </button>
+            {user ? (
+              <button onClick={onLogout} className="px-2.5 py-2 rounded-xl text-xs font-medium border bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-300 flex items-center gap-1 cursor-pointer" title={`Signed in as ${user.email} — click to sign out`}>
+                <User className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline max-w-[80px] truncate">{user.display_name}</span>
+                <LogOut className="w-3 h-3 opacity-70" />
+              </button>
+            ) : (
+              <button onClick={onOpenAuth} className="px-2.5 py-2 rounded-xl text-xs font-semibold border border-[var(--accent-gold)]/45 bg-[var(--accent-gold-soft)] text-[var(--ink-primary)] flex items-center gap-1 cursor-pointer">
+                <User className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Sign In</span>
+              </button>
+            )}
             <button
               onClick={() => onSelectSymbol(currentSymbol, true)}
               disabled={loading}

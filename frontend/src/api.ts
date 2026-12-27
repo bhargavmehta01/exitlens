@@ -1,4 +1,4 @@
-import type { AnalysisResponse, CompareItem, SearchResult } from './types';
+import type { AnalysisResponse, AuthUser, CompareItem, PortfolioDashboard, SchwabStatus, SearchResult } from './types';
 
 export async function searchStocks(query: string): Promise<SearchResult[]> {
   const q = query.trim();
@@ -30,4 +30,97 @@ export async function compareStocks(symbols: string[]): Promise<CompareItem[]> {
   if (!res.ok) return [];
   const data = await res.json();
   return data.items ?? [];
+}
+
+// --- Private Auth ---
+export async function fetchAuthMe(): Promise<AuthUser | null> {
+  const res = await fetch('/api/auth/me', { credentials: 'include' });
+  if (!res.ok) return null;
+  const d = await res.json();
+  return d.authenticated ? d.user : null;
+}
+
+export async function loginUser(email: string, password: string): Promise<AuthUser> {
+  const res = await fetch('/api/auth/login', {
+    method: 'POST',
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email, password }),
+  });
+  const d = await res.json();
+  if (!res.ok) throw new Error(d.detail || 'Login failed');
+  return d.user;
+}
+
+export async function registerUser(email: string, password: string, display_name: string): Promise<AuthUser> {
+  const res = await fetch('/api/auth/register', {
+    method: 'POST',
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email, password, display_name }),
+  });
+  const d = await res.json();
+  if (!res.ok) throw new Error(d.detail || 'Registration failed');
+  return d.user;
+}
+
+export async function logoutUser(): Promise<void> {
+  await fetch('/api/auth/logout', { method: 'POST', credentials: 'include' });
+}
+
+// --- Private Portfolio & Schwab ---
+export async function fetchPortfolio(): Promise<PortfolioDashboard> {
+  const res = await fetch('/api/portfolio', { credentials: 'include' });
+  if (!res.ok) throw new Error('Failed to load portfolio');
+  return res.json();
+}
+
+export async function fetchPortfolioSymbol(symbol: string): Promise<{ held: boolean; shares?: number; avg_cost?: number | null; entry_date?: string | null; accounts?: string[] }> {
+  const res = await fetch(`/api/portfolio/position/${encodeURIComponent(symbol)}`, { credentials: 'include' });
+  if (!res.ok) return { held: false };
+  return res.json();
+}
+
+export async function importSchwabCsv(file: File, accountName: string, ownerLabel: string): Promise<{ accounts_imported: unknown[]; total_positions: number }> {
+  const form = new FormData();
+  form.append('file', file);
+  form.append('account_name', accountName);
+  form.append('owner_label', ownerLabel);
+  const res = await fetch('/api/portfolio/import-csv', { method: 'POST', credentials: 'include', body: form });
+  const d = await res.json();
+  if (!res.ok) throw new Error(d.detail || 'CSV import failed');
+  return d;
+}
+
+export async function deletePortfolioAccount(id: number): Promise<void> {
+  await fetch(`/api/portfolio/accounts/${id}`, { method: 'DELETE', credentials: 'include' });
+}
+
+export async function fetchSchwabStatus(): Promise<SchwabStatus> {
+  const res = await fetch('/api/schwab/status', { credentials: 'include' });
+  if (!res.ok) throw new Error('Failed to check Schwab status');
+  return res.json();
+}
+
+export async function startSchwabConnect(label: string, owner_label: string): Promise<string> {
+  const res = await fetch('/api/schwab/connect/start', {
+    method: 'POST',
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ label, owner_label }),
+  });
+  const d = await res.json();
+  if (!res.ok) throw new Error(d.detail || 'Unable to start Schwab connection');
+  return d.authorize_url;
+}
+
+export async function syncSchwabConnection(id: number): Promise<{ synced_accounts: unknown[] }> {
+  const res = await fetch(`/api/schwab/sync/${id}`, { method: 'POST', credentials: 'include' });
+  const d = await res.json();
+  if (!res.ok) throw new Error(d.detail || 'Schwab sync failed');
+  return d;
+}
+
+export async function deleteSchwabConnection(id: number): Promise<void> {
+  await fetch(`/api/schwab/connections/${id}`, { method: 'DELETE', credentials: 'include' });
 }
