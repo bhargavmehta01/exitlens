@@ -12,3 +12,12 @@ services:
       - SEC_USER_AGENT=ExitLens/1.0 (contact@mehtaghar.com)
     volumes:
       - ./data:/app/data
+
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run
+    environment:
+      - TUNNEL_TOKEN=${CLOUDFLARE_TUNNEL_TOKEN}
+    depends_on:
+      - app
