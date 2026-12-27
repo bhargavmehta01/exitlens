@@ -104,7 +104,7 @@ Verify `GET /api/health` returns `{"status":"ok",...}` and `HEAD /` returns `200
   - Lag macro observations by 1 month (`_latest_macro_before`).
   - Measure forward returns from the **next session's close** to prevent look-ahead bias.
 - **Root-anchor `.gitignore` and `rsync` excludes**: Always use `/data/` (with a leading slash), never bare `data/`, or `frontend/src/data/glossary.ts` will be silently ignored/excluded and break frontend builds.
-- **Cache keys**: When changing the response schema or computation logic for cached objects, bump the version suffix (e.g., `MACRO_CACHE_KEY = "macro_bundle_v2"`, `sec_data_v3_*`, `analysis_v5_*`, `peer_metric_v2_*`, `politicians_v1_*`, `trending_tickers_v1`).
+- **Cache keys**: When changing the response schema or computation logic for cached objects, bump the version suffix (e.g., `MACRO_CACHE_KEY = "macro_bundle_v2"`, `sec_data_v4_*`, `analysis_v6_*`, `peer_metric_v2_*`, `politicians_v1_*`, `trending_tickers_v1`).
 - **HTTP methods on SPA fallback**: Keep `@app.api_route("/{full_path:path}", methods=["GET", "HEAD"])` so health/uptime probes using `HEAD /` succeed.
 
 ## 4. Quantitative & UX Conventions

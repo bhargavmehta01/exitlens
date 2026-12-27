@@ -535,6 +535,7 @@ export interface AnalysisResponse {
     transactions: InsiderTx[];
   };
   politicians?: PoliticianData;
+  accounting?: AccountingHealth;
   backtest: {
     available: boolean;
     reason?: string;
@@ -802,4 +803,62 @@ export interface TrendingItem {
 export interface TrendingResponse {
   updated_at: string;
   categories: Record<TrendingCategoryKey, TrendingItem[]>;
+}
+
+export interface PiotroskiCriterion {
+  id: string;
+  label: string;
+  passed: boolean | null;
+  detail: string;
+}
+
+export interface AccountingHealth {
+  available: boolean;
+  period_end?: string | null;
+  score_100?: number;
+  grade?: 'A+' | 'A' | 'B' | 'C' | 'D';
+  liquidity?: {
+    current_ratio: number | null;
+    quick_ratio: number | null;
+    interest_coverage_x: number | null;
+    cash_runway_quarters: number | null;
+    goodwill_intangibles_pct_assets: number | null;
+  };
+  leverage?: {
+    debt_to_equity: number | null;
+    debt_to_assets_pct: number | null;
+    net_debt_to_ebitda: number | null;
+    ttm_ebitda: number | null;
+  };
+  efficiency?: {
+    roic_pct: number | null;
+    roe_pct: number | null;
+    roa_pct: number | null;
+    asset_turnover_x: number | null;
+  };
+  quality?: {
+    ocf_to_ni_x: number | null;
+    fcf_to_ni_x: number | null;
+    sloan_accruals_pct: number | null;
+    true_fcf_margin_pct: number | null;
+    share_dilution_yoy_pct: number | null;
+    dso_days: number | null;
+    dso_yoy_delta_days: number | null;
+    dio_days: number | null;
+    dio_yoy_delta_days: number | null;
+  };
+  piotroski?: {
+    score: number;
+    evaluated: number;
+    verdict: 'Strong' | 'Solid' | 'Weak';
+    criteria: PiotroskiCriterion[];
+  };
+  altman_z?: {
+    applicable: boolean;
+    score: number | null;
+    zone: string;
+    note: string;
+  };
+  green_flags: string[];
+  red_flags: string[];
 }

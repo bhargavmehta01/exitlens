@@ -68,6 +68,30 @@ function answerQuestion(qRaw: string, data: AnalysisResponse | null, metricId?: 
       ? `Over the next ~90 calendar days (2,000 fat-tailed paths for ${s}):\n• **p10–p90 range:** ${fmtPrice(mc.p10_90d)} – ${fmtPrice(mc.p90_90d)} (median ${fmtPrice(mc.p50_90d)})\n• **Prob ≥ +15%:** ${mc.prob_up_15pct}% · **Prob ≤ −15%:** ${mc.prob_down_15pct}%\n• **Prob hitting Balanced ATR stop (${fmtPrice(mc.atr_stop)}):** ${mc.prob_hit_atr_stop_pct ?? '—'}%.`
       : `Monte Carlo cone unavailable for ${s}.`;
   }
+  if (
+    ['piotroski_f', 'altman_z', 'roic', 'sloan_accruals', 'true_fcf_dilution', 'working_capital_dso'].includes(metricId || '') ||
+    /piotroski|altman|z-score|f-score|roic|roe|balance sheet|solvency|accrual|dilution|dso|inventory|accounting|leverage/.test(q)
+  ) {
+    const acc = data.accounting;
+    if (!acc || !acc.available) return `Detailed accounting metrics were unavailable for ${s}.`;
+    const pio = acc.piotroski;
+    const az = acc.altman_z;
+    const eff = acc.efficiency;
+    const qual = acc.quality;
+    const liq = acc.liquidity;
+    const lev = acc.leverage;
+    const lines = [
+      `**Accounting Health for ${s}: Grade ${acc.grade} (${acc.score_100}/100)**`,
+      `• **Piotroski F-Score:** ${pio ? `${pio.score}/${pio.evaluated} (${pio.verdict})` : '—'}`,
+      `• **Altman Z-Score:** ${az?.applicable && az.score !== null ? `${az.score.toFixed(2)} (${az.zone})` : az?.zone || '—'}`,
+      `• **ROIC / ROE / ROA:** ${eff?.roic_pct ?? '—'}% / ${eff?.roe_pct ?? '—'}% / ${eff?.roa_pct ?? '—'}%`,
+      `• **Current / Quick Ratio:** ${liq?.current_ratio ?? '—'}x / ${liq?.quick_ratio ?? '—'}x · **D/E:** ${lev?.debt_to_equity ?? '—'}x · **Net Debt/EBITDA:** ${lev?.net_debt_to_ebitda ?? '—'}x`,
+      `• **Sloan Accruals:** ${qual?.sloan_accruals_pct ?? '—'}% · **True FCF (ex-SBC):** ${qual?.true_fcf_margin_pct ?? '—'}% · **YoY Share Δ:** ${qual?.share_dilution_yoy_pct ?? '—'}%`,
+    ];
+    if (acc.green_flags.length) lines.push(`\n**Green Flags:** ${acc.green_flags.join(' · ')}`);
+    if (acc.red_flags.length) lines.push(`\n**Red Flags:** ${acc.red_flags.join(' · ')}`);
+    return lines.join('\n');
+  }
   if (metricId === 'form4_insiders' || /insider|form 4|ceo|cfo/.test(q)) {
     return `Form 4 open-market status for ${s}: **${data.insiders.signal.replace('_', ' ')}**.\n${data.insiders.summary}\nNote: RSU grants and tax withholdings are filtered out—only real open-market buys (P) and sales (S) appear.`;
   }
@@ -133,6 +157,7 @@ export const AskExplainerDrawer: React.FC<Props> = ({ open, initialMetricId, dat
     'What does Reverse DCF mean here?',
     'Explain the order book / RPO',
     'How accurate was the backtest?',
+    'Check balance sheet & accounting health',
     'Explain the 90-day Monte Carlo cone',
     'Are politicians or Reddit trading this?',
   ];

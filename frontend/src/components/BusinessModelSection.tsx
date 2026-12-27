@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import type * as echarts from 'echarts';
-import { Banknote, Building2, ExternalLink, FileText, GitCompare, Shield, ShieldAlert, TrendingUp } from 'lucide-react';
+import { Banknote, Building2, CheckCircle2, ChevronDown, ChevronUp, ExternalLink, FileText, GitCompare, Scale, Shield, ShieldAlert, TrendingUp, XCircle } from 'lucide-react';
 import type { AnalysisResponse } from '../types';
 import { EChartBox } from './EChartBox';
 import { InfoTip } from './InfoTip';
@@ -24,7 +24,8 @@ const EXCERPT_LABELS: Record<ExcerptCat, string> = {
 export const BusinessModelSection: React.FC<Props> = ({ data, dark, onAskMetric }) => {
   const [cashTab, setCashTab] = useState<'interest' | 'balance'>('interest');
   const [excerptTab, setExcerptTab] = useState<ExcerptCat>('order_book_rpo');
-  const { business_model: bm, peer_pulse: pp, high_52w_synthesis: h52 } = data;
+  const [showPiotroski, setShowPiotroski] = useState(false);
+  const { business_model: bm, peer_pulse: pp, high_52w_synthesis: h52, accounting: acc } = data;
   const ue = bm.unit_economics;
   const rm = bm.rate_cashflow_mechanics;
   const moat = bm.competitive_moat;
@@ -235,6 +236,158 @@ export const BusinessModelSection: React.FC<Props> = ({ data, dark, onAskMetric 
         </div>
       </div>
 
+      {/* Balance Sheet, Solvency & Forensic Accounting */}
+      {acc && acc.available && (
+        <div className="card-surface p-5 sm:p-6 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+            <div>
+              <div className="flex items-center gap-2 flex-wrap">
+                <Scale className="w-4 h-4 text-[var(--accent-gold)]" />
+                <h3 className="font-serif-display text-2xl sm:text-3xl text-[var(--ink-primary)]">
+                  Balance Sheet, Solvency &amp; Forensic Accounting
+                </h3>
+              </div>
+              <p className="text-xs text-[var(--ink-muted)] mt-0.5">
+                Full GAAP balance-sheet, capital-efficiency, and earnings-quality diagnostics {acc.period_end ? `as of ${acc.period_end}` : ''}
+              </p>
+            </div>
+            <div className="flex items-center gap-2 flex-wrap font-mono-num text-xs">
+              <span className={`px-3 py-1 rounded-full font-bold border ${
+                acc.grade?.startsWith('A')
+                  ? 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 border-emerald-500/35'
+                  : acc.grade === 'B'
+                    ? 'bg-sky-500/12 text-sky-700 dark:text-sky-300 border-sky-500/35'
+                    : acc.grade === 'C'
+                      ? 'bg-amber-500/12 text-amber-800 dark:text-amber-200 border-amber-500/35'
+                      : 'bg-rose-500/12 text-rose-700 dark:text-rose-300 border-rose-500/35'
+              }`}>
+                Grade {acc.grade} ({acc.score_100}/100)
+              </span>
+              {acc.piotroski && (
+                <span className="px-2.5 py-1 rounded-full bg-[var(--bg-subtle)] border border-[var(--border-subtle)] text-[var(--ink-primary)] inline-flex items-center">
+                  F-Score: <strong className="ml-1">{acc.piotroski.score}/{acc.piotroski.evaluated}</strong>
+                  <InfoTip id="piotroski_f" symbol={data.symbol} onAsk={onAskMetric} />
+                </span>
+              )}
+              {acc.altman_z && (
+                <span className={`px-2.5 py-1 rounded-full border inline-flex items-center ${
+                  acc.altman_z.zone === 'Safe'
+                    ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-300'
+                    : acc.altman_z.zone === 'Distress'
+                      ? 'bg-rose-500/10 border-rose-500/30 text-rose-700 dark:text-rose-300'
+                      : 'bg-[var(--bg-subtle)] border-[var(--border-subtle)] text-[var(--ink-muted)]'
+                }`}>
+                  Z: <strong className="ml-1">{acc.altman_z.applicable && acc.altman_z.score !== null ? `${acc.altman_z.score.toFixed(2)} ${acc.altman_z.zone}` : acc.altman_z.zone}</strong>
+                  <InfoTip id="altman_z" symbol={data.symbol} onAsk={onAskMetric} />
+                </span>
+              )}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+            <div className="subtle-surface p-3.5 space-y-2">
+              <div className="text-[10px] uppercase tracking-wider font-semibold text-[var(--ink-muted)]">Liquidity &amp; Solvency</div>
+              <AccRow label="Current Ratio" value={acc.liquidity?.current_ratio != null ? `${acc.liquidity.current_ratio.toFixed(2)}x` : '—'} />
+              <AccRow label="Quick Ratio" value={acc.liquidity?.quick_ratio != null ? `${acc.liquidity.quick_ratio.toFixed(2)}x` : '—'} />
+              <AccRow label="Interest Coverage" value={acc.liquidity?.interest_coverage_x != null ? `${acc.liquidity.interest_coverage_x.toFixed(1)}x` : '—'} />
+              <AccRow label="Goodwill &amp; Intang." value={acc.liquidity?.goodwill_intangibles_pct_assets != null ? `${acc.liquidity.goodwill_intangibles_pct_assets.toFixed(1)}% assets` : '—'} />
+              {acc.liquidity?.cash_runway_quarters != null && (
+                <AccRow label="Cash Runway" value={`${acc.liquidity.cash_runway_quarters.toFixed(1)} qtrs`} tone="text-amber-600 dark:text-amber-400" />
+              )}
+            </div>
+
+            <div className="subtle-surface p-3.5 space-y-2">
+              <div className="text-[10px] uppercase tracking-wider font-semibold text-[var(--ink-muted)]">Leverage Structure</div>
+              <AccRow label="Debt / Equity" value={acc.leverage?.debt_to_equity != null ? `${acc.leverage.debt_to_equity.toFixed(2)}x` : '—'} />
+              <AccRow label="Net Debt / EBITDA" value={acc.leverage?.net_debt_to_ebitda != null ? `${acc.leverage.net_debt_to_ebitda.toFixed(2)}x` : '—'} />
+              <AccRow label="Debt / Total Assets" value={acc.leverage?.debt_to_assets_pct != null ? `${acc.leverage.debt_to_assets_pct.toFixed(1)}%` : '—'} />
+              <AccRow label="TTM EBITDA" value={acc.leverage?.ttm_ebitda != null ? fmtMoney(acc.leverage.ttm_ebitda) : '—'} />
+            </div>
+
+            <div className="subtle-surface p-3.5 space-y-2">
+              <div className="text-[10px] uppercase tracking-wider font-semibold text-[var(--ink-muted)] flex items-center">
+                Capital Efficiency <InfoTip id="roic" symbol={data.symbol} onAsk={onAskMetric} />
+              </div>
+              <AccRow label="ROIC" value={fmtPct(acc.efficiency?.roic_pct ?? null)} tone={clsTone(acc.efficiency?.roic_pct ?? null)} />
+              <AccRow label="ROE" value={fmtPct(acc.efficiency?.roe_pct ?? null)} tone={clsTone(acc.efficiency?.roe_pct ?? null)} />
+              <AccRow label="ROA" value={fmtPct(acc.efficiency?.roa_pct ?? null)} tone={clsTone(acc.efficiency?.roa_pct ?? null)} />
+              <AccRow label="Asset Turnover" value={acc.efficiency?.asset_turnover_x != null ? `${acc.efficiency.asset_turnover_x.toFixed(2)}x` : '—'} />
+            </div>
+
+            <div className="subtle-surface p-3.5 space-y-2">
+              <div className="text-[10px] uppercase tracking-wider font-semibold text-[var(--ink-muted)] flex items-center">
+                Earnings Quality <InfoTip id="sloan_accruals" symbol={data.symbol} onAsk={onAskMetric} />
+              </div>
+              <AccRow label="Cash Conv. (OCF/NI)" value={acc.quality?.ocf_to_ni_x != null ? `${acc.quality.ocf_to_ni_x.toFixed(2)}x` : '—'} />
+              <AccRow label="Sloan Accruals" value={acc.quality?.sloan_accruals_pct != null ? `${acc.quality.sloan_accruals_pct > 0 ? '+' : ''}${acc.quality.sloan_accruals_pct.toFixed(1)}%` : '—'} tone={acc.quality?.sloan_accruals_pct != null && acc.quality.sloan_accruals_pct > 10 ? 'text-rose-600 dark:text-rose-400' : undefined} />
+              <AccRow
+                label={<span className="inline-flex items-center">True FCF (ex-SBC)<InfoTip id="true_fcf_dilution" symbol={data.symbol} onAsk={onAskMetric} /></span>}
+                value={fmtPct(acc.quality?.true_fcf_margin_pct ?? null)}
+                tone={clsTone(acc.quality?.true_fcf_margin_pct ?? null)}
+              />
+              <AccRow
+                label="YoY Share Δ"
+                value={acc.quality?.share_dilution_yoy_pct != null ? `${acc.quality.share_dilution_yoy_pct > 0 ? '+' : ''}${acc.quality.share_dilution_yoy_pct.toFixed(2)}%` : '—'}
+                tone={acc.quality?.share_dilution_yoy_pct != null ? (acc.quality.share_dilution_yoy_pct <= -0.5 ? 'text-emerald-600 dark:text-emerald-400' : acc.quality.share_dilution_yoy_pct > 4 ? 'text-rose-600 dark:text-rose-400' : undefined) : undefined}
+              />
+              <AccRow
+                label={<span className="inline-flex items-center">DSO{acc.quality?.dio_days != null ? ' / DIO' : ''}<InfoTip id="working_capital_dso" symbol={data.symbol} onAsk={onAskMetric} /></span>}
+                value={
+                  acc.quality?.dso_days != null
+                    ? `${acc.quality.dso_days.toFixed(0)}d${acc.quality.dio_days != null ? ` / ${acc.quality.dio_days.toFixed(0)}d` : ''}`
+                    : acc.quality?.dio_days != null ? `${acc.quality.dio_days.toFixed(0)}d` : '—'
+                }
+              />
+            </div>
+          </div>
+
+          {(acc.green_flags.length > 0 || acc.red_flags.length > 0) && (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+              {acc.green_flags.length > 0 && (
+                <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/8 p-3 space-y-1 text-emerald-800 dark:text-emerald-200">
+                  <div className="font-semibold flex items-center gap-1.5"><CheckCircle2 className="w-3.5 h-3.5" /> Accounting Green Flags</div>
+                  <ul className="space-y-0.5 text-[11px]">{acc.green_flags.map((f, i) => <li key={i}>• {f}</li>)}</ul>
+                </div>
+              )}
+              {acc.red_flags.length > 0 && (
+                <div className="rounded-xl border border-rose-500/30 bg-rose-500/8 p-3 space-y-1 text-rose-800 dark:text-rose-200">
+                  <div className="font-semibold flex items-center gap-1.5"><XCircle className="w-3.5 h-3.5" /> Forensic Watchouts / Red Flags</div>
+                  <ul className="space-y-0.5 text-[11px]">{acc.red_flags.map((f, i) => <li key={i}>• {f}</li>)}</ul>
+                </div>
+              )}
+            </div>
+          )}
+
+          {acc.piotroski && (
+            <div className="border-t border-[var(--border-subtle)] pt-3">
+              <button
+                type="button"
+                onClick={() => setShowPiotroski((v) => !v)}
+                className="text-xs font-semibold text-[var(--ink-primary)] hover:text-[var(--accent-gold)] inline-flex items-center gap-1 cursor-pointer"
+              >
+                {showPiotroski ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                {showPiotroski ? 'Hide' : 'Show'} 9-Point Piotroski F-Score Checklist ({acc.piotroski.score}/{acc.piotroski.evaluated} passed · {acc.piotroski.verdict})
+              </button>
+              {showPiotroski && (
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 mt-3 text-xs">
+                  {acc.piotroski.criteria.map((c) => (
+                    <div key={c.id} className="subtle-surface px-3 py-2 flex items-start gap-2">
+                      <span className={`font-bold shrink-0 ${c.passed === true ? 'text-emerald-600 dark:text-emerald-400' : c.passed === false ? 'text-rose-600 dark:text-rose-400' : 'text-[var(--ink-muted)]'}`}>
+                        {c.passed === true ? '✓' : c.passed === false ? '✗' : '—'}
+                      </span>
+                      <div className="min-w-0">
+                        <div className="font-medium text-[var(--ink-primary)]">{c.label}</div>
+                        <div className="text-[10px] font-mono-num text-[var(--ink-muted)]">{c.detail}</div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Quarterly Revenue & Follow-the-Money Cash Flows */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
         <div className="lg:col-span-7 card-surface p-5 sm:p-6">
@@ -429,3 +582,10 @@ const FlowRow: React.FC<{ label: string; val: number | null | undefined; positiv
     </div>
   );
 };
+
+const AccRow: React.FC<{ label: React.ReactNode; value: string; tone?: string }> = ({ label, value, tone }) => (
+  <div className="flex items-center justify-between gap-2">
+    <span className="text-[var(--ink-muted)]">{label}</span>
+    <span className={`font-mono-num font-semibold ${tone || 'text-[var(--ink-primary)]'}`}>{value}</span>
+  </div>
+);

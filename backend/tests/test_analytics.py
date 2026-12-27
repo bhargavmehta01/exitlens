@@ -91,6 +91,29 @@ def test_analyze_net_v3_all_modules():
     assert isinstance(res["politicians"]["spots"], list)
     assert len(res["politicians"]["spots"]) >= 5
 
+    # Full Balance Sheet & Forensic Accounting Health
+    acc = res["accounting"]
+    print(
+        "NET accounting:",
+        acc["grade"],
+        acc["score_100"],
+        "F-Score:",
+        f"{acc['piotroski']['score']}/{acc['piotroski']['evaluated']}",
+        "Z:",
+        acc["altman_z"],
+        "ROIC:",
+        acc["efficiency"]["roic_pct"],
+        "True FCF:",
+        acc["quality"]["true_fcf_margin_pct"],
+        "Dilution:",
+        acc["quality"]["share_dilution_yoy_pct"],
+    )
+    assert acc["available"] is True
+    assert acc["grade"] in ("A+", "A", "B", "C", "D")
+    assert 0 <= acc["piotroski"]["score"] <= 9
+    assert len(acc["piotroski"]["criteria"]) == 9
+    assert "altman_z" in acc
+
 
 def test_politician_trades_and_community_radar():
     nvda = fetch_politician_trades("NVDA", company_name="NVIDIA", force_refresh=True)

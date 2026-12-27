@@ -187,6 +187,55 @@ def _extract_latest_ytd_flow(us_gaap: dict[str, Any], tags: list[str], target_en
     return None
 
 
+def _extract_avg_shares_series(
+    us_gaap: dict[str, Any],
+    tags: list[str],
+    unit: str = "shares",
+) -> dict[str, float]:
+    """Extract weighted-average share counts without subtracting Q1-Q3 from FY."""
+    quarterly: dict[str, tuple[str, float]] = {}
+    annual: dict[str, tuple[str, float]] = {}
+    used_tag: str | None = None
+
+    for tag in tags:
+        node = us_gaap.get(tag)
+        if not node:
+            continue
+        entries = node.get("units", {}).get(unit, [])
+        if not entries:
+            continue
+        found = False
+        for e in entries:
+            start = e.get("start")
+            end = e.get("end")
+            val = e.get("val")
+            filed = e.get("filed", "")
+            form = e.get("form", "")
+            if not start or not end or val is None:
+                continue
+            if form not in ("10-Q", "10-K", "10-Q/A", "10-K/A", "20-F"):
+                continue
+            days = _days_between(start, end)
+            if 70 <= days <= 115:
+                prev = quarterly.get(end)
+                if prev is None or (filed > prev[0] and tag == used_tag):
+                    quarterly[end] = (filed, float(val))
+                    found = True
+            elif 330 <= days <= 390:
+                prev = annual.get(end)
+                if prev is None or (filed > prev[0] and tag == used_tag):
+                    annual[end] = (filed, float(val))
+                    found = True
+        if found and used_tag is None:
+            used_tag = tag
+
+    out = {end: val for end, (_, val) in quarterly.items()}
+    for fy_end, (_, fy_val) in annual.items():
+        if fy_end not in out:
+            out[fy_end] = fy_val
+    return out
+
+
 def _extract_instant_series(
     us_gaap: dict[str, Any],
     tags: list[str],
@@ -672,7 +721,7 @@ def _extract_filing_diff(cik: str, recent: dict[str, Any]) -> dict[str, Any]:
 
 def fetch_sec_financials(ticker: str, force_refresh: bool = False) -> dict[str, Any] | None:
     sym = ticker.upper().strip()
-    cache_key = f"sec_data_v3_{sym}"
+    cache_key = f"sec_data_v4_{sym}"
     cache = get_cache()
     if not force_refresh:
         cached = cache.get(cache_key)
@@ -774,8 +823,47 @@ def fetch_sec_financials(ticker: str, force_refresh: bool = False) -> dict[str, 
     # Diluted EPS (USD/shares)
     eps_diluted, _ = _extract_flow_series(us_gaap, ["EarningsPerShareDiluted", "EarningsPerShareBasic"], unit="USD/shares")
 
+    # D&A and Income Tax flows for EBITDA / ROIC
+    da_exp, _ = _extract_flow_series(
+        us_gaap,
+        ["DepreciationDepletionAndAmortization", "DepreciationAndAmortization", "Depreciation"],
+    )
+    income_tax, _ = _extract_flow_series(us_gaap, ["IncomeTaxExpenseBenefit"])
+
     # Balance sheet / instant metrics
     total_assets, _ = _extract_instant_series(us_gaap, ["Assets"])
+    curr_assets, _ = _extract_instant_series(us_gaap, ["AssetsCurrent"])
+    curr_liab, _ = _extract_instant_series(us_gaap, ["LiabilitiesCurrent"])
+    total_liab, _ = _extract_instant_series(us_gaap, ["Liabilities"])
+    stockholders_equity, _ = _extract_instant_series(
+        us_gaap,
+        ["StockholdersEquity", "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest"],
+    )
+    retained_earnings, _ = _extract_instant_series(us_gaap, ["RetainedEarningsAccumulatedDeficit"])
+    accounts_receivable, _ = _extract_instant_series(
+        us_gaap,
+        ["AccountsReceivableNetCurrent", "ReceivablesNetCurrent", "AccountsReceivableNet"],
+    )
+    inventory, _ = _extract_instant_series(
+        us_gaap,
+        ["InventoryNet", "InventoryFinishedGoodsNetOfReserves", "InventoryGross"],
+    )
+    goodwill, _ = _extract_instant_series(us_gaap, ["Goodwill"])
+    intangibles, _ = _extract_instant_series(us_gaap, ["IntangibleAssetsNetExcludingGoodwill"])
+    lt_debt_nc, _ = _extract_instant_series(
+        us_gaap,
+        ["LongTermDebtNoncurrent", "ConvertibleDebtNoncurrent", "ConvertibleNotesPayable", "LongTermDebt"],
+    )
+    dei_facts = facts_json.get("facts", {}).get("dei", {})
+    shares_out, _ = _extract_instant_series(us_gaap, ["CommonStockSharesOutstanding"], unit="shares")
+    dei_shares, _ = _extract_instant_series(dei_facts, ["EntityCommonStockSharesOutstanding"], unit="shares")
+    for d, v in dei_shares.items():
+        if d not in shares_out:
+            shares_out[d] = v
+    shares_diluted = _extract_avg_shares_series(
+        us_gaap,
+        ["WeightedAverageNumberOfDilutedSharesOutstanding", "WeightedAverageNumberOfSharesOutstandingBasic"],
+    )
     cash_pure, cash_tag = _extract_instant_series(us_gaap, ["CashAndCashEquivalentsAtCarryingValue"])
     cash_incl_st, cash_st_tag = _extract_instant_series(us_gaap, ["CashCashEquivalentsAndShortTermInvestments"])
     st_invest, st_tag = _extract_instant_series(
@@ -861,6 +949,14 @@ def fetch_sec_financials(ticker: str, force_refresh: bool = False) -> dict[str, 
         debt_v = _nearest_within(total_debt, d)
         assets_v = _nearest_within(total_assets, d)
         i_exp = _nearest_within(interest_expense, d)
+        ca_v = _nearest_within(curr_assets, d)
+        cl_v = _nearest_within(curr_liab, d)
+        tl_v = _nearest_within(total_liab, d)
+        eq_v = _nearest_within(stockholders_equity, d)
+        if tl_v is None and assets_v is not None and eq_v is not None:
+            tl_v = assets_v - eq_v
+        sh_out_v = _nearest_within(shares_out, d)
+        sh_dil_v = _nearest_within(shares_diluted, d)
 
         quarters.append(
             {
@@ -873,6 +969,8 @@ def fetch_sec_financials(ticker: str, force_refresh: bool = False) -> dict[str, 
                 "operating_income": oi,
                 "net_income": ni,
                 "eps_diluted": _nearest_within(eps_diluted, d),
+                "da": _nearest_within(da_exp, d),
+                "income_tax": _nearest_within(income_tax, d),
                 "ocf": o_cf,
                 "capex": abs(c_ex) if c_ex is not None else None,
                 "fcf": fcf,
@@ -880,6 +978,18 @@ def fetch_sec_financials(ticker: str, force_refresh: bool = False) -> dict[str, 
                 "interest_income": _nearest_within(interest_income, d),
                 "interest_expense": abs(i_exp) if i_exp is not None else None,
                 "total_assets": assets_v,
+                "current_assets": ca_v,
+                "current_liabilities": cl_v,
+                "total_liabilities": tl_v,
+                "stockholders_equity": eq_v,
+                "retained_earnings": _nearest_within(retained_earnings, d),
+                "accounts_receivable": _nearest_within(accounts_receivable, d),
+                "inventory": _nearest_within(inventory, d),
+                "goodwill": _nearest_within(goodwill, d),
+                "intangibles": _nearest_within(intangibles, d),
+                "lt_debt_noncurrent": _nearest_within(lt_debt_nc, d),
+                "shares_outstanding": sh_out_v,
+                "shares_diluted": sh_dil_v,
                 "cash_and_st": cash_v,
                 "total_debt": debt_v,
                 "net_cash": (cash_v - debt_v) if (cash_v is not None and debt_v is not None) else cash_v,

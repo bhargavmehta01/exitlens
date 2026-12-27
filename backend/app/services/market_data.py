@@ -389,15 +389,30 @@ def fetch_stock_market_data(symbol: str) -> dict[str, Any]:
             for col in cols[-12:]:
                 d = col.strftime("%Y-%m-%d") if hasattr(col, "strftime") else str(col)[:10]
                 rev = _get_val(inc, col, ["Total Revenue", "Operating Revenue"])
+                cogs_v = _get_val(inc, col, ["Cost Of Revenue", "Reconciled Cost Of Revenue"])
                 gp = _get_val(inc, col, ["Gross Profit"])
                 oi = _get_val(inc, col, ["Operating Income", "EBIT"])
                 ni = _get_val(inc, col, ["Net Income"])
+                da_v = _get_val(cf, col, ["Depreciation And Amortization", "Depreciation Amortization Depletion"])
+                tax_v = _get_val(inc, col, ["Tax Provision"])
                 i_inc = _get_val(inc, col, ["Interest Income", "Interest Income Non Operating"])
                 i_exp = _get_val(inc, col, ["Interest Expense", "Interest Expense Non Operating"])
                 o_cf = _get_val(cf, col, ["Operating Cash Flow"])
                 capex = _get_val(cf, col, ["Capital Expenditure"])
                 sbc = _get_val(cf, col, ["Stock Based Compensation"])
                 fcf = (o_cf - abs(capex)) if (o_cf is not None and capex is not None) else None
+                assets_v = _get_val(bal, col, ["Total Assets"])
+                ca_v = _get_val(bal, col, ["Current Assets"])
+                cl_v = _get_val(bal, col, ["Current Liabilities"])
+                tl_v = _get_val(bal, col, ["Total Liabilities Net Minority Interest", "Total Liabilities"])
+                eq_v = _get_val(bal, col, ["Stockholders Equity", "Common Stock Equity", "Total Equity Gross Minority Interest"])
+                re_v = _get_val(bal, col, ["Retained Earnings"])
+                ar_v = _get_val(bal, col, ["Accounts Receivable", "Receivables"])
+                inv_v = _get_val(bal, col, ["Inventory"])
+                gw_v = _get_val(bal, col, ["Goodwill"])
+                intang_v = _get_val(bal, col, ["Other Intangible Assets"])
+                lt_debt_v = _get_val(bal, col, ["Long Term Debt", "Long Term Debt And Capital Lease Obligation"])
+                sh_v = _get_val(bal, col, ["Ordinary Shares Number", "Share Issued"])
                 cash_v = _get_val(bal, col, ["Cash Cash Equivalents And Short Term Investments", "Cash And Cash Equivalents"])
                 debt_v = _get_val(bal, col, ["Total Debt"])
                 def_v = _get_val(bal, col, ["Current Deferred Revenue", "Deferred Revenue"])
@@ -405,15 +420,30 @@ def fetch_stock_market_data(symbol: str) -> dict[str, Any]:
                     {
                         "date": d,
                         "revenue": rev,
+                        "cost_of_revenue": cogs_v,
                         "gross_profit": gp,
                         "operating_income": oi,
                         "net_income": ni,
+                        "da": da_v,
+                        "income_tax": tax_v,
                         "ocf": o_cf,
                         "capex": abs(capex) if capex is not None else None,
                         "fcf": fcf,
                         "sbc": sbc,
                         "interest_income": i_inc,
                         "interest_expense": abs(i_exp) if i_exp is not None else None,
+                        "total_assets": assets_v,
+                        "current_assets": ca_v,
+                        "current_liabilities": cl_v,
+                        "total_liabilities": tl_v,
+                        "stockholders_equity": eq_v,
+                        "retained_earnings": re_v,
+                        "accounts_receivable": ar_v,
+                        "inventory": inv_v,
+                        "goodwill": gw_v,
+                        "intangibles": intang_v,
+                        "lt_debt_noncurrent": lt_debt_v,
+                        "shares_outstanding": sh_v,
                         "cash_and_st": cash_v,
                         "total_debt": debt_v,
                         "net_cash": (cash_v - debt_v) if (cash_v is not None and debt_v is not None) else cash_v,

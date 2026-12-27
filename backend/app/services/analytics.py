@@ -1247,6 +1247,416 @@ def _compute_unclaimed_revenue(all_quarters: list[dict[str, Any]]) -> dict[str, 
     }
 
 
+def _compute_accounting_health(
+    all_quarters: list[dict[str, Any]],
+    info: dict[str, Any],
+    price: float | None,
+) -> dict[str, Any]:
+    """Comprehensive balance-sheet, solvency, capital efficiency & forensic accounting analysis."""
+    if not all_quarters:
+        return {"available": False, "green_flags": [], "red_flags": []}
+
+    def _ttm_slice(qs: list[dict[str, Any]], field: str) -> float | None:
+        vals = [q[field] for q in qs if q.get(field) is not None]
+        if not vals:
+            return None
+        return float(sum(vals)) * (4.0 / len(vals)) if len(vals) < 4 else float(sum(vals))
+
+    def _latest(qs: list[dict[str, Any]], field: str) -> float | None:
+        for q in reversed(qs):
+            if q.get(field) is not None:
+                return float(q[field])
+        return None
+
+    def _prior_yoy(qs: list[dict[str, Any]], field: str) -> float | None:
+        if len(qs) < 5:
+            return None
+        return _latest(qs[:-4], field)
+
+    cur4 = all_quarters[-4:] if len(all_quarters) >= 4 else all_quarters
+    prev4 = all_quarters[-8:-4] if len(all_quarters) >= 8 else []
+
+    ttm_rev = _ttm_slice(cur4, "revenue")
+    ttm_gp = _ttm_slice(cur4, "gross_profit")
+    ttm_cogs = _ttm_slice(cur4, "cost_of_revenue")
+    if ttm_cogs is None and ttm_rev is not None and ttm_gp is not None:
+        ttm_cogs = ttm_rev - ttm_gp
+    ttm_oi = _ttm_slice(cur4, "operating_income")
+    ttm_ni = _ttm_slice(cur4, "net_income")
+    ttm_ocf = _ttm_slice(cur4, "ocf")
+    ttm_fcf = _ttm_slice(cur4, "fcf")
+    ttm_sbc = _ttm_slice(cur4, "sbc")
+    ttm_da = _ttm_slice(cur4, "da")
+    ttm_int_exp = _ttm_slice(cur4, "interest_expense")
+    ttm_tax = _ttm_slice(cur4, "income_tax")
+
+    prev_rev = _ttm_slice(prev4, "revenue") if prev4 else None
+    prev_gp = _ttm_slice(prev4, "gross_profit") if prev4 else None
+    prev_ni = _ttm_slice(prev4, "net_income") if prev4 else None
+
+    assets = _latest(all_quarters, "total_assets")
+    prev_assets = _prior_yoy(all_quarters, "total_assets")
+    avg_assets = ((assets + prev_assets) / 2.0) if (assets and prev_assets and assets > 0 and prev_assets > 0) else assets
+
+    curr_assets = _latest(all_quarters, "current_assets")
+    curr_liab = _latest(all_quarters, "current_liabilities")
+    prev_curr_assets = _prior_yoy(all_quarters, "current_assets")
+    prev_curr_liab = _prior_yoy(all_quarters, "current_liabilities")
+
+    total_liab = _latest(all_quarters, "total_liabilities")
+    equity = _latest(all_quarters, "stockholders_equity")
+    if total_liab is None and assets is not None and equity is not None:
+        total_liab = assets - equity
+
+    retained = _latest(all_quarters, "retained_earnings")
+    receivables = _latest(all_quarters, "accounts_receivable")
+    prev_receivables = _prior_yoy(all_quarters, "accounts_receivable")
+    inventory = _latest(all_quarters, "inventory")
+    prev_inventory = _prior_yoy(all_quarters, "inventory")
+    goodwill = _latest(all_quarters, "goodwill") or 0.0
+    intangibles = _latest(all_quarters, "intangibles") or 0.0
+
+    total_debt = _latest(all_quarters, "total_debt")
+    if total_debt is None:
+        total_debt = info.get("total_debt")
+    lt_debt = _latest(all_quarters, "lt_debt_noncurrent")
+    prev_lt_debt = _prior_yoy(all_quarters, "lt_debt_noncurrent")
+    cash = _latest(all_quarters, "cash_and_st")
+    if cash is None:
+        cash = info.get("total_cash")
+
+    shares = _latest(all_quarters, "shares_diluted") or _latest(all_quarters, "shares_outstanding")
+    prev_shares = _prior_yoy(all_quarters, "shares_diluted") or _prior_yoy(all_quarters, "shares_outstanding")
+
+    # Liquidity & Solvency
+    current_ratio = round(curr_assets / curr_liab, 2) if (curr_assets is not None and curr_liab and curr_liab > 0) else None
+    prev_current_ratio = (prev_curr_assets / prev_curr_liab) if (prev_curr_assets is not None and prev_curr_liab and prev_curr_liab > 0) else None
+    quick_ratio = round(((cash or 0.0) + (receivables or 0.0)) / curr_liab, 2) if (curr_liab and curr_liab > 0 and (cash is not None or receivables is not None)) else None
+
+    debt_to_equity = round(total_debt / equity, 2) if (total_debt is not None and equity and equity > 0) else None
+    debt_to_assets_pct = round((total_debt / assets) * 100.0, 1) if (total_debt is not None and assets and assets > 0) else None
+
+    ttm_ebitda = (ttm_oi + (ttm_da or 0.0)) if ttm_oi is not None else None
+    net_debt_to_ebitda = (
+        round(((total_debt or 0.0) - (cash or 0.0)) / ttm_ebitda, 2)
+        if (ttm_ebitda is not None and ttm_ebitda > 0 and (total_debt is not None or cash is not None))
+        else None
+    )
+    interest_coverage_x = (
+        round(ttm_oi / ttm_int_exp, 1)
+        if (ttm_oi is not None and ttm_int_exp is not None and ttm_int_exp > 0)
+        else None
+    )
+    cash_runway_quarters = (
+        round(cash / (abs(ttm_fcf) / 4.0), 1)
+        if (cash is not None and cash > 0 and ttm_fcf is not None and ttm_fcf < 0)
+        else None
+    )
+    goodwill_intangibles_pct = (
+        round(((goodwill + intangibles) / assets) * 100.0, 1)
+        if (assets and assets > 0 and (goodwill > 0 or intangibles > 0))
+        else 0.0 if (assets and assets > 0) else None
+    )
+
+    # Capital Efficiency (ROIC / ROE / ROA / Asset Turnover)
+    pretax = (ttm_ni + ttm_tax) if (ttm_ni is not None and ttm_tax is not None) else None
+    if pretax and pretax > 0 and ttm_tax is not None and ttm_tax >= 0:
+        eff_tax = min(max(ttm_tax / pretax, 0.0), 0.30)
+    else:
+        eff_tax = 0.21
+    nopat = (ttm_oi * (1.0 - eff_tax)) if ttm_oi is not None else None
+    invested_capital = (equity + (total_debt or 0.0) - (cash or 0.0)) if equity is not None else None
+    if (invested_capital is None or invested_capital <= 0) and assets is not None and curr_liab is not None:
+        invested_capital = assets - curr_liab
+    roic_pct = round((nopat / invested_capital) * 100.0, 1) if (nopat is not None and invested_capital and invested_capital > 0) else None
+    roe_pct = round((ttm_ni / equity) * 100.0, 1) if (ttm_ni is not None and equity and equity > 0) else None
+    roa_pct = round((ttm_ni / avg_assets) * 100.0, 1) if (ttm_ni is not None and avg_assets and avg_assets > 0) else None
+    prev_roa_pct = (prev_ni / prev_assets * 100.0) if (prev_ni is not None and prev_assets and prev_assets > 0) else None
+    asset_turnover_x = round(ttm_rev / avg_assets, 2) if (ttm_rev is not None and avg_assets and avg_assets > 0) else None
+    prev_asset_turnover_x = (prev_rev / prev_assets) if (prev_rev is not None and prev_assets and prev_assets > 0) else None
+
+    # Earnings Quality & Forensics
+    ocf_to_ni_x = round(ttm_ocf / ttm_ni, 2) if (ttm_ocf is not None and ttm_ni is not None and ttm_ni > 0) else None
+    fcf_to_ni_x = round(ttm_fcf / ttm_ni, 2) if (ttm_fcf is not None and ttm_ni is not None and ttm_ni > 0) else None
+    sloan_accruals_pct = (
+        round(((ttm_ni - ttm_ocf) / avg_assets) * 100.0, 1)
+        if (ttm_ni is not None and ttm_ocf is not None and avg_assets and avg_assets > 0)
+        else None
+    )
+    true_fcf_margin_pct = (
+        round(((ttm_fcf - (ttm_sbc or 0.0)) / ttm_rev) * 100.0, 1)
+        if (ttm_fcf is not None and ttm_rev and ttm_rev > 0)
+        else None
+    )
+    share_dilution_yoy_pct = (
+        round(((shares / prev_shares) - 1.0) * 100.0, 2)
+        if (shares and prev_shares and prev_shares > 0)
+        else None
+    )
+
+    latest_q = all_quarters[-1]
+    prev_yoy_q = all_quarters[-5] if len(all_quarters) >= 5 else None
+    latest_q_rev = latest_q.get("revenue")
+    latest_q_cogs = latest_q.get("cost_of_revenue")
+    if latest_q_cogs is None and latest_q_rev is not None and latest_q.get("gross_profit") is not None:
+        latest_q_cogs = latest_q_rev - latest_q["gross_profit"]
+
+    dso_days = round((receivables / latest_q_rev) * 90.0, 1) if (receivables is not None and latest_q_rev and latest_q_rev > 0) else None
+    prev_dso = None
+    if prev_yoy_q and prev_receivables is not None and prev_yoy_q.get("revenue") and prev_yoy_q["revenue"] > 0:
+        prev_dso = (prev_receivables / prev_yoy_q["revenue"]) * 90.0
+    dso_delta = round(dso_days - prev_dso, 1) if (dso_days is not None and prev_dso is not None) else None
+
+    dio_days = round((inventory / latest_q_cogs) * 90.0, 1) if (inventory is not None and inventory > 0 and latest_q_cogs and latest_q_cogs > 0) else None
+    prev_dio = None
+    if prev_yoy_q and prev_inventory is not None and prev_inventory > 0:
+        p_cogs = prev_yoy_q.get("cost_of_revenue")
+        if p_cogs is None and prev_yoy_q.get("revenue") is not None and prev_yoy_q.get("gross_profit") is not None:
+            p_cogs = prev_yoy_q["revenue"] - prev_yoy_q["gross_profit"]
+        if p_cogs and p_cogs > 0:
+            prev_dio = (prev_inventory / p_cogs) * 90.0
+    dio_delta = round(dio_days - prev_dio, 1) if (dio_days is not None and prev_dio is not None) else None
+
+    # Piotroski F-Score (9 criteria)
+    ttm_gm = (ttm_gp / ttm_rev * 100.0) if (ttm_gp is not None and ttm_rev and ttm_rev > 0) else None
+    prev_gm = (prev_gp / prev_rev * 100.0) if (prev_gp is not None and prev_rev and prev_rev > 0) else None
+    cur_lev = (lt_debt / assets) if (lt_debt is not None and assets and assets > 0) else None
+    prev_lev = (prev_lt_debt / prev_assets) if (prev_lt_debt is not None and prev_assets and prev_assets > 0) else None
+
+    criteria = [
+        {
+            "id": "roa_pos",
+            "label": "Positive ROA",
+            "passed": (ttm_ni > 0) if ttm_ni is not None else None,
+            "detail": f"TTM ROA {roa_pct:+.1f}%" if roa_pct is not None else "Insufficient data",
+        },
+        {
+            "id": "ocf_pos",
+            "label": "Positive Operating Cash Flow",
+            "passed": (ttm_ocf > 0) if ttm_ocf is not None else None,
+            "detail": f"TTM OCF {_format_money(ttm_ocf)}" if ttm_ocf is not None else "Insufficient data",
+        },
+        {
+            "id": "roa_delta",
+            "label": "Improving ROA (YoY)",
+            "passed": ((ttm_ni / avg_assets * 100.0) > prev_roa_pct) if (roa_pct is not None and prev_roa_pct is not None) else None,
+            "detail": f"{roa_pct:+.1f}% vs {prev_roa_pct:+.1f}% prior" if (roa_pct is not None and prev_roa_pct is not None) else "Prior year missing",
+        },
+        {
+            "id": "accruals",
+            "label": "Cash-Backed Earnings (OCF > NI)",
+            "passed": (ttm_ocf > ttm_ni) if (ttm_ocf is not None and ttm_ni is not None) else None,
+            "detail": f"OCF {_format_money(ttm_ocf)} vs NI {_format_money(ttm_ni)}" if (ttm_ocf is not None and ttm_ni is not None) else "Insufficient data",
+        },
+        {
+            "id": "leverage",
+            "label": "Lower Long-Term Leverage",
+            "passed": (cur_lev <= prev_lev + 1e-6) if (cur_lev is not None and prev_lev is not None) else (True if (lt_debt == 0 and assets) else None),
+            "detail": f"LT Debt/Assets {cur_lev * 100:.1f}% vs {prev_lev * 100:.1f}%" if (cur_lev is not None and prev_lev is not None) else ("Zero LT Debt" if lt_debt == 0 else "Insufficient data"),
+        },
+        {
+            "id": "liquidity",
+            "label": "Higher Liquidity (Current Ratio)",
+            "passed": (curr_assets / curr_liab > prev_current_ratio) if (current_ratio is not None and prev_current_ratio is not None and curr_liab and curr_liab > 0) else None,
+            "detail": f"{current_ratio:.2f}x vs {prev_current_ratio:.2f}x prior" if (current_ratio is not None and prev_current_ratio is not None) else "Prior year missing",
+        },
+        {
+            "id": "no_dilution",
+            "label": "No Share Dilution (≤0.5% YoY)",
+            "passed": (share_dilution_yoy_pct <= 0.5) if share_dilution_yoy_pct is not None else None,
+            "detail": f"{share_dilution_yoy_pct:+.2f}% YoY shares" if share_dilution_yoy_pct is not None else "Share count history missing",
+        },
+        {
+            "id": "gross_margin",
+            "label": "Expanding Gross Margin",
+            "passed": (ttm_gm > prev_gm) if (ttm_gm is not None and prev_gm is not None) else None,
+            "detail": f"{ttm_gm:.1f}% vs {prev_gm:.1f}% prior" if (ttm_gm is not None and prev_gm is not None) else "Prior year missing",
+        },
+        {
+            "id": "asset_turnover",
+            "label": "Higher Asset Turnover",
+            "passed": (ttm_rev / avg_assets > prev_asset_turnover_x) if (asset_turnover_x is not None and prev_asset_turnover_x is not None and avg_assets and avg_assets > 0) else None,
+            "detail": f"{asset_turnover_x:.2f}x vs {prev_asset_turnover_x:.2f}x prior" if (asset_turnover_x is not None and prev_asset_turnover_x is not None) else "Prior year missing",
+        },
+    ]
+    p_score = sum(1 for c in criteria if c["passed"] is True)
+    p_eval = sum(1 for c in criteria if c["passed"] is not None)
+    p_verdict = "Strong" if p_score >= 7 else ("Solid" if p_score >= 5 else "Weak")
+
+    # Altman Z-Score (non-financial / non-REIT)
+    sector_l = (info.get("sector") or "").lower()
+    if "financial" in sector_l or "real estate" in sector_l:
+        altman_z = {
+            "applicable": False,
+            "score": None,
+            "zone": "N/A (Financials/REIT)",
+            "note": "Altman Z-Score does not apply to banks, insurers, or REITs.",
+        }
+    else:
+        mkt_cap = info.get("market_cap")
+        if not mkt_cap and price and shares:
+            mkt_cap = price * shares
+        if (
+            assets and assets > 0
+            and curr_assets is not None and curr_liab is not None
+            and ttm_oi is not None
+            and total_liab is not None and total_liab > 0
+            and ttm_rev is not None
+            and mkt_cap is not None and mkt_cap > 0
+        ):
+            wc = curr_assets - curr_liab
+            re_val = retained if retained is not None else 0.0
+            z = (
+                1.2 * (wc / assets)
+                + 1.4 * (re_val / assets)
+                + 3.3 * (ttm_oi / assets)
+                + 0.6 * (mkt_cap / total_liab)
+                + 1.0 * (ttm_rev / assets)
+            )
+            z_round = round(float(z), 2)
+            zone = "Safe" if z_round >= 2.99 else ("Grey Zone" if z_round >= 1.81 else "Distress")
+            altman_z = {
+                "applicable": True,
+                "score": z_round,
+                "zone": zone,
+                "note": (
+                    "Low bankruptcy/balance-sheet stress risk (Z ≥ 2.99)."
+                    if zone == "Safe"
+                    else ("Watch leverage & profitability (1.81 ≤ Z < 2.99)." if zone == "Grey Zone" else "Elevated balance-sheet distress risk (Z < 1.81).")
+                ),
+            }
+        else:
+            altman_z = {
+                "applicable": False,
+                "score": None,
+                "zone": "Insufficient Data",
+                "note": "Missing balance sheet components required for Altman Z-Score.",
+            }
+
+    # Green / Red Flags & Composite Accounting Grade
+    green_flags: list[str] = []
+    red_flags: list[str] = []
+    pts = 50.0
+
+    if p_eval >= 6:
+        if p_score >= 7:
+            green_flags.append(f"Piotroski F-Score {p_score}/{p_eval} (Strong improving fundamentals).")
+            pts += 16
+        elif p_score <= 3:
+            red_flags.append(f"Piotroski F-Score {p_score}/{p_eval} (Weak or deteriorating trend).")
+            pts -= 16
+
+    if altman_z["applicable"] and altman_z["score"] is not None:
+        if altman_z["zone"] == "Safe":
+            green_flags.append(f"Altman Z-Score {altman_z['score']:.2f} (Safe solvency zone).")
+            pts += 10
+        elif altman_z["zone"] == "Distress":
+            red_flags.append(f"Altman Z-Score {altman_z['score']:.2f} (Distress risk zone).")
+            pts -= 22
+
+    if roic_pct is not None:
+        if roic_pct >= 15.0:
+            green_flags.append(f"High ROIC of {roic_pct:.1f}% (strong capital compounding).")
+            pts += 12
+        elif roic_pct < 0:
+            red_flags.append(f"Negative ROIC ({roic_pct:.1f}%) — operating losses vs invested capital.")
+            pts -= 10
+
+    if sloan_accruals_pct is not None:
+        if sloan_accruals_pct <= -2.0:
+            green_flags.append(f"Conservative accruals ({sloan_accruals_pct:+.1f}% of assets — cash exceeds GAAP earnings).")
+            pts += 6
+        elif sloan_accruals_pct > 10.0:
+            red_flags.append(f"Elevated Sloan accruals ({sloan_accruals_pct:+.1f}% of assets — earnings outpacing cash).")
+            pts -= 12
+
+    if true_fcf_margin_pct is not None:
+        if true_fcf_margin_pct >= 15.0:
+            green_flags.append(f"True FCF margin (ex-SBC) of {true_fcf_margin_pct:.1f}%.")
+            pts += 8
+        elif true_fcf_margin_pct < 0 and (ttm_fcf or 0) > 0:
+            red_flags.append(f"SBC exceeds FCF — True FCF margin is {true_fcf_margin_pct:.1f}%.")
+            pts -= 8
+
+    if share_dilution_yoy_pct is not None:
+        if share_dilution_yoy_pct <= -1.0:
+            green_flags.append(f"Share count shrinking ({share_dilution_yoy_pct:.2f}% YoY net buybacks).")
+            pts += 6
+        elif share_dilution_yoy_pct > 4.0:
+            red_flags.append(f"Heavy YoY share dilution ({share_dilution_yoy_pct:+.2f}%).")
+            pts -= 8
+
+    if current_ratio is not None and current_ratio < 1.0 and (ttm_fcf is not None and ttm_fcf < 0):
+        red_flags.append(f"Tight liquidity: Current Ratio {current_ratio:.2f}x alongside negative FCF.")
+        pts -= 12
+
+    if dso_delta is not None and dso_delta > 12.0:
+        red_flags.append(f"Receivables stretching: DSO rose +{dso_delta:.1f} days YoY.")
+        pts -= 6
+
+    if goodwill_intangibles_pct is not None and goodwill_intangibles_pct >= 45.0:
+        red_flags.append(f"Heavy M&A balance sheet: Goodwill & Intangibles are {goodwill_intangibles_pct:.1f}% of assets.")
+        pts -= 5
+
+    score_100 = int(round(_clamp(pts)))
+    if score_100 >= 85:
+        grade = "A+"
+    elif score_100 >= 75:
+        grade = "A"
+    elif score_100 >= 62:
+        grade = "B"
+    elif score_100 >= 48:
+        grade = "C"
+    else:
+        grade = "D"
+
+    return {
+        "available": any(v is not None for v in (current_ratio, roic_pct, debt_to_equity, sloan_accruals_pct, altman_z["score"])),
+        "period_end": latest_q.get("date"),
+        "score_100": score_100,
+        "grade": grade,
+        "liquidity": {
+            "current_ratio": current_ratio,
+            "quick_ratio": quick_ratio,
+            "interest_coverage_x": interest_coverage_x,
+            "cash_runway_quarters": cash_runway_quarters,
+            "goodwill_intangibles_pct_assets": goodwill_intangibles_pct,
+        },
+        "leverage": {
+            "debt_to_equity": debt_to_equity,
+            "debt_to_assets_pct": debt_to_assets_pct,
+            "net_debt_to_ebitda": net_debt_to_ebitda,
+            "ttm_ebitda": ttm_ebitda,
+        },
+        "efficiency": {
+            "roic_pct": roic_pct,
+            "roe_pct": roe_pct,
+            "roa_pct": roa_pct,
+            "asset_turnover_x": asset_turnover_x,
+        },
+        "quality": {
+            "ocf_to_ni_x": ocf_to_ni_x,
+            "fcf_to_ni_x": fcf_to_ni_x,
+            "sloan_accruals_pct": sloan_accruals_pct,
+            "true_fcf_margin_pct": true_fcf_margin_pct,
+            "share_dilution_yoy_pct": share_dilution_yoy_pct,
+            "dso_days": dso_days,
+            "dso_yoy_delta_days": dso_delta,
+            "dio_days": dio_days,
+            "dio_yoy_delta_days": dio_delta,
+        },
+        "piotroski": {
+            "score": p_score,
+            "evaluated": p_eval,
+            "verdict": p_verdict,
+            "criteria": criteria,
+        },
+        "altman_z": altman_z,
+        "green_flags": green_flags,
+        "red_flags": red_flags,
+    }
+
+
 def _compute_dual_timing_and_lenses(
     info: dict[str, Any],
     tech: dict[str, Any],
@@ -1261,6 +1671,7 @@ def _compute_dual_timing_and_lenses(
     rev_dcf: dict[str, Any],
     risk_profile: dict[str, Any],
     politicians: dict[str, Any] | None = None,
+    accounting: dict[str, Any] | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any], list[dict[str, Any]], dict[str, Any]]:
     moat = business["competitive_moat"]
     ue = business["unit_economics"]
@@ -1326,6 +1737,35 @@ def _compute_dual_timing_and_lenses(
     if (ue.get("gross_margin_delta_yoy_pp") or 0) < -2.0:
         moat_sell += 14
         m_notes.append(f"Gross margin slipped {ue['gross_margin_delta_yoy_pp']:.1f} pp YoY.")
+
+    if accounting and accounting.get("available"):
+        eff = accounting.get("efficiency", {})
+        qual = accounting.get("quality", {})
+        liq = accounting.get("liquidity", {})
+        pio = accounting.get("piotroski", {})
+        az = accounting.get("altman_z", {})
+        if eff.get("roic_pct") is not None and eff["roic_pct"] >= 15.0:
+            moat_buy += 10; moat_sell -= 8
+            m_notes.append(f"Strong ROIC ({eff['roic_pct']:.1f}%).")
+        if pio.get("evaluated", 0) >= 6:
+            if pio["score"] >= 7:
+                moat_buy += 10; moat_sell -= 8
+                m_notes.append(f"Piotroski F-Score {pio['score']}/9.")
+            elif pio["score"] <= 3:
+                moat_sell += 14; moat_buy -= 12
+                m_notes.append(f"Weak Piotroski F-Score ({pio['score']}/9).")
+        if az.get("applicable") and az.get("zone") == "Distress":
+            moat_sell += 18; moat_buy -= 18
+            m_notes.append(f"Altman Z-Score Distress ({az['score']:.2f}).")
+        if qual.get("sloan_accruals_pct") is not None and qual["sloan_accruals_pct"] > 10.0:
+            moat_sell += 10; moat_buy -= 8
+            m_notes.append(f"High accrual risk ({qual['sloan_accruals_pct']:.1f}% of assets).")
+        if qual.get("share_dilution_yoy_pct") is not None and qual["share_dilution_yoy_pct"] > 4.0:
+            moat_sell += 6
+            m_notes.append(f"Heavy share dilution (+{qual['share_dilution_yoy_pct']:.1f}% YoY).")
+        if liq.get("current_ratio") is not None and liq["current_ratio"] < 1.0 and (ue.get("ttm_fcf") or 0) < 0:
+            moat_sell += 10; moat_buy -= 8
+            m_notes.append("Tight liquidity (Current Ratio < 1.0x with cash burn).")
 
     # 2. Growth & Order Book (Lynch)
     gr_buy, gr_sell = 45.0, 45.0
@@ -1447,7 +1887,7 @@ def _compute_dual_timing_and_lenses(
 
     pillars = [
         {"key": "valuation", "label": "Valuation & Peer Premium", "weight": 20, "score": round(_clamp(va_sell)), "summary": " ".join(v_notes) or "Valuation within normal range."},
-        {"key": "moat_costs", "label": "Core Moat & Cost Edge", "weight": 15, "score": round(_clamp(moat_sell)), "summary": " ".join(m_notes) or "Margins inline with peers."},
+        {"key": "moat_costs", "label": "Core Moat & Accounting", "weight": 15, "score": round(_clamp(moat_sell)), "summary": " ".join(m_notes) or "Margins & balance sheet inline with peers."},
         {"key": "technicals", "label": "52W High × Quality & Flow", "weight": 20, "score": round(_clamp(te_sell)), "summary": " ".join(t_notes) or "Price action balanced."},
         {"key": "earnings", "label": "Earnings & Form 4 Risk", "weight": 20, "score": round(_clamp(ca_sell)), "summary": " ".join(c_notes) or "No acute event crowding."},
         {"key": "backlog", "label": "Order Book / RPO Health", "weight": 15, "score": round(_clamp(gr_sell)), "summary": " ".join(g_notes) or "Order book tracking revenue."},
@@ -1607,7 +2047,7 @@ def _score_news_sentiment(news_items: list[dict[str, Any]]) -> tuple[list[dict[s
 def analyze_ticker(symbol: str, force_refresh: bool = False) -> dict[str, Any]:
     sym = symbol.upper().strip()
     cache = get_cache()
-    ck = f"analysis_v5_{sym}"
+    ck = f"analysis_v6_{sym}"
     if not force_refresh:
         cached = cache.get(ck)
         if cached:
@@ -1624,6 +2064,7 @@ def analyze_ticker(symbol: str, force_refresh: bool = False) -> dict[str, Any]:
 
     technicals, risk_profile, seasonality = _compute_technicals_risk_and_seasonality(market["prices"], macro)
     price_series = technicals.pop("price_series", [])
+    accounting = _compute_accounting_health(all_quarters, info, technicals.get("price"))
 
     anomalies = _detect_ml_anomalies(market["prices"])
     macro_analysis = _compute_macro_analysis(market["prices"], macro, business["rate_cashflow_mechanics"], sym)
@@ -1664,6 +2105,7 @@ def analyze_ticker(symbol: str, force_refresh: bool = False) -> dict[str, Any]:
         rev_dcf=rev_dcf,
         risk_profile=risk_profile,
         politicians=politicians,
+        accounting=accounting,
     )
 
     pit_filings = sec.get("point_in_time_filings", []) if sec else []
@@ -1745,6 +2187,7 @@ def analyze_ticker(symbol: str, force_refresh: bool = False) -> dict[str, Any]:
             "multi_lens": lenses,
             "high_52w_synthesis": high_52w_synthesis,
             "business_model": business,
+            "accounting": accounting,
             "technicals": technicals,
             "risk_profile": risk_profile,
             "valuation_bands": val_bands,
