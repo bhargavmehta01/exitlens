@@ -1,8 +1,13 @@
 from __future__ import annotations
 
+import html
 import logging
 import os
-from datetime import datetime
+import re
+import time
+import xml.etree.ElementTree as ET
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import httpx
@@ -25,7 +30,7 @@ COMPANY_TTL = 6 * 3600
 def _sec_headers() -> dict[str, str]:
     return {
         "User-Agent": SEC_USER_AGENT,
-        "Accept": "application/json",
+        "Accept": "application/json, text/html, application/xml;q=0.9, */*;q=0.8",
     }
 
 
@@ -92,25 +97,29 @@ def _days_between(start: str, end: str) -> int:
         return -1
 
 
-def _extract_flow_series(us_gaap: dict[str, Any], tags: list[str]) -> tuple[dict[str, float], str | None]:
+def _extract_flow_series(
+    us_gaap: dict[str, Any],
+    tags: list[str],
+    unit: str = "USD",
+) -> tuple[dict[str, float], str | None]:
     """
-    Extract standalone quarterly USD flow series from XBRL tags.
+    Extract standalone quarterly flow series from XBRL tags.
     Handles Q4 derivation as FY - (Q1 + Q2 + Q3) when standalone Q4 is absent.
-    Merges across priority-ordered tags only for missing end-dates so higher-priority tags win.
+    Continues across tags to fill recent gaps caused by tag transitions.
     """
-    quarterly: dict[str, tuple[str, float]] = {}  # end -> (filed, val)
-    annual: dict[str, tuple[str, float]] = {}  # end -> (filed, val)
+    quarterly: dict[str, tuple[str, float]] = {}
+    annual: dict[str, tuple[str, float]] = {}
     used_tag: str | None = None
 
     for tag in tags:
         node = us_gaap.get(tag)
         if not node:
             continue
-        usd_entries = node.get("units", {}).get("USD", [])
-        if not usd_entries:
+        entries = node.get("units", {}).get(unit, [])
+        if not entries:
             continue
         found_for_tag = False
-        for e in usd_entries:
+        for e in entries:
             start = e.get("start")
             end = e.get("end")
             val = e.get("val")
@@ -133,16 +142,13 @@ def _extract_flow_series(us_gaap: dict[str, Any], tags: list[str]) -> tuple[dict
                     found_for_tag = True
         if found_for_tag and used_tag is None:
             used_tag = tag
-        # Track tags that contributed; continue so tag transitions (e.g. InterestExpense -> InterestExpenseNonoperating) fill recent gaps
 
     q_out = {end: val for end, (_, val) in quarterly.items()}
 
-    # Derive missing Q4 where FY end exists and exactly 3 prior quarters fall inside [FY-320d, FY-20d]
     for fy_end, (_, fy_val) in annual.items():
         if fy_end in q_out:
             continue
         fy_dt = datetime.strptime(fy_end, "%Y-%m-%d")
-        # Skip if another quarter already sits within 20 days of FY end
         if any(abs((datetime.strptime(qe, "%Y-%m-%d") - fy_dt).days) <= 20 for qe in q_out):
             continue
         inner = []
@@ -156,9 +162,38 @@ def _extract_flow_series(us_gaap: dict[str, Any], tags: list[str]) -> tuple[dict
     return q_out, used_tag
 
 
-def _extract_instant_series(us_gaap: dict[str, Any], tags: list[str]) -> tuple[dict[str, float], str | None]:
-    """Extract balance-sheet / point-in-time USD series (no start date)."""
-    best: dict[str, tuple[str, int, float]] = {}  # end -> (filed, form_rank, val)
+def _extract_latest_ytd_flow(us_gaap: dict[str, Any], tags: list[str], target_end: str) -> float | None:
+    """For Follow-the-Money cash flows: grab the longest YTD/FY flow ending on target_end."""
+    best: tuple[int, str, float] | None = None
+    for tag in tags:
+        node = us_gaap.get(tag)
+        if not node:
+            continue
+        for e in node.get("units", {}).get("USD", []):
+            if e.get("end") != target_end or e.get("form") not in ("10-Q", "10-K"):
+                continue
+            start = e.get("start")
+            val = e.get("val")
+            filed = e.get("filed", "")
+            if not start or val is None:
+                continue
+            dur = _days_between(start, target_end)
+            if dur < 70:
+                continue
+            if best is None or dur > best[0] or (dur == best[0] and filed > best[1]):
+                best = (dur, filed, float(val))
+        if best is not None:
+            return best[2]
+    return None
+
+
+def _extract_instant_series(
+    us_gaap: dict[str, Any],
+    tags: list[str],
+    unit: str = "USD",
+) -> tuple[dict[str, float], str | None]:
+    """Extract balance-sheet / point-in-time series (no start date)."""
+    best: dict[str, tuple[str, int, float]] = {}
     used_tag: str | None = None
 
     def _form_rank(form: str) -> int:
@@ -172,11 +207,11 @@ def _extract_instant_series(us_gaap: dict[str, Any], tags: list[str]) -> tuple[d
         node = us_gaap.get(tag)
         if not node:
             continue
-        usd_entries = node.get("units", {}).get("USD", [])
-        if not usd_entries:
+        entries = node.get("units", {}).get(unit, [])
+        if not entries:
             continue
         found = False
-        for e in usd_entries:
+        for e in entries:
             if e.get("start"):
                 continue
             end = e.get("end")
@@ -196,8 +231,6 @@ def _extract_instant_series(us_gaap: dict[str, Any], tags: list[str]) -> tuple[d
                 best[end] = (filed, rank, float(val))
         if found and used_tag is None:
             used_tag = tag
-        if len(best) >= 16:
-            break
 
     return {end: val for end, (_, _, val) in best.items()}, used_tag
 
@@ -217,9 +250,344 @@ def _extract_instant_pair(
     return combined, label
 
 
+def _build_point_in_time_filings(us_gaap: dict[str, Any]) -> list[dict[str, Any]]:
+    """
+    Build strictly point-in-time historical SEC snapshots keyed by filing date (`filed`).
+    Backtest ONLY sees entries with filed <= decision_date (zero look-ahead bias).
+    """
+    def _gather_flow(tags: list[str]) -> list[dict[str, Any]]:
+        rows = []
+        seen_keys: set[tuple[str, str, str]] = set()
+        for tag in tags:
+            node = us_gaap.get(tag)
+            if not node:
+                continue
+            for e in node.get("units", {}).get("USD", []):
+                start, end, filed, form, val = e.get("start"), e.get("end"), e.get("filed"), e.get("form"), e.get("val")
+                if not (start and end and filed and val is not None):
+                    continue
+                if form not in ("10-Q", "10-K") or end < "2019-01-01":
+                    continue
+                key = (filed, start, end)
+                if key in seen_keys:
+                    continue
+                seen_keys.add(key)
+                rows.append({"filed": filed, "start": start, "end": end, "days": _days_between(start, end), "val": float(val)})
+        return rows
+
+    def _gather_inst(tags: list[str]) -> list[dict[str, Any]]:
+        rows = []
+        seen: set[tuple[str, str]] = set()
+        for tag in tags:
+            node = us_gaap.get(tag)
+            if not node:
+                continue
+            for e in node.get("units", {}).get("USD", []):
+                if e.get("start"):
+                    continue
+                end, filed, form, val = e.get("end"), e.get("filed"), e.get("form"), e.get("val")
+                if not (end and filed and val is not None):
+                    continue
+                if form not in ("10-Q", "10-K") or end < "2019-01-01":
+                    continue
+                if (filed, end) in seen:
+                    continue
+                seen.add((filed, end))
+                rows.append({"filed": filed, "end": end, "val": float(val)})
+        return rows
+
+    rev_rows = [r for r in _gather_flow(["RevenueFromContractWithCustomerExcludingAssessedTax", "Revenues", "SalesRevenueNet", "InterestAndDividendIncomeOperating"]) if 70 <= r["days"] <= 115]
+    gp_rows = [r for r in _gather_flow(["GrossProfit"]) if 70 <= r["days"] <= 115]
+    op_rows = _gather_flow(["NetCashProvidedByUsedInOperatingActivities"])
+    cap_rows = _gather_flow(["PaymentsToAcquirePropertyPlantAndEquipment"])
+    rpo_rows = _gather_inst(["RevenueRemainingPerformanceObligation"])
+    def_rows = _gather_inst(["ContractWithCustomerLiabilityCurrent", "DeferredRevenueCurrent", "ContractWithCustomerLiability", "DeferredRevenue"])
+    eps_rows_raw = []
+    for tag in ("EarningsPerShareDiluted", "EarningsPerShareBasic"):
+        node = us_gaap.get(tag)
+        if not node:
+            continue
+        for e in node.get("units", {}).get("USD/shares", []):
+            start, end, filed, form, val = e.get("start"), e.get("end"), e.get("filed"), e.get("form"), e.get("val")
+            if start and end and filed and val is not None and form in ("10-Q", "10-K") and 70 <= _days_between(start, end) <= 115:
+                eps_rows_raw.append({"filed": filed, "end": end, "val": float(val)})
+        if eps_rows_raw:
+            break
+
+    filing_dates = sorted({r["filed"] for r in rev_rows + op_rows if r["filed"] >= "2020-01-01"})
+    out: list[dict[str, Any]] = []
+
+    for fdate in filing_dates:
+        avail_rev = sorted([r for r in rev_rows if r["filed"] <= fdate], key=lambda x: (x["end"], x["filed"]), reverse=True)
+        if not avail_rev:
+            continue
+        # Deduplicate by end keeping newest filed
+        rev_by_end: dict[str, float] = {}
+        for r in avail_rev:
+            if r["end"] not in rev_by_end:
+                rev_by_end[r["end"]] = r["val"]
+        sorted_ends = sorted(rev_by_end.keys(), reverse=True)
+        latest_end = sorted_ends[0]
+        latest_rev = rev_by_end[latest_end]
+        le_dt = datetime.strptime(latest_end, "%Y-%m-%d")
+
+        prev_rev = next(
+            (rev_by_end[e] for e in sorted_ends if 345 <= (le_dt - datetime.strptime(e, "%Y-%m-%d")).days <= 385 and rev_by_end[e] > 0),
+            None,
+        )
+        rev_yoy = round((latest_rev / prev_rev - 1.0) * 100.0, 2) if prev_rev else None
+        ttm_rev = sum(rev_by_end[e] for e in sorted_ends[:4]) if len(sorted_ends) >= 4 else None
+
+        # Gross margin at latest_end
+        gp_val = next((r["val"] for r in sorted(gp_rows, key=lambda x: (x["end"], x["filed"]), reverse=True) if r["filed"] <= fdate and r["end"] == latest_end), None)
+        gm_pct = round(gp_val / latest_rev * 100.0, 1) if (gp_val is not None and latest_rev > 0) else None
+
+        # Free cash flow (latest matching YTD OCF - CapEx)
+        avail_op = sorted([r for r in op_rows if r["filed"] <= fdate], key=lambda x: (x["end"], x["days"], x["filed"]), reverse=True)
+        fcf_val = None
+        if avail_op:
+            o = avail_op[0]
+            c = next((x for x in cap_rows if x["filed"] <= fdate and x["start"] == o["start"] and x["end"] == o["end"]), None)
+            fcf_val = o["val"] - abs(c["val"]) if c else o["val"]
+
+        # RPO / Deferred Rev YoY
+        def _inst_yoy(rows: list[dict[str, Any]]) -> float | None:
+            av = sorted([r for r in rows if r["filed"] <= fdate], key=lambda x: (x["end"], x["filed"]), reverse=True)
+            by_e: dict[str, float] = {}
+            for r in av:
+                if r["end"] not in by_e:
+                    by_e[r["end"]] = r["val"]
+            if not by_e:
+                return None
+            se = sorted(by_e.keys(), reverse=True)
+            c_e = se[0]
+            c_dt = datetime.strptime(c_e, "%Y-%m-%d")
+            p_v = next((by_e[e] for e in se if 345 <= (c_dt - datetime.strptime(e, "%Y-%m-%d")).days <= 385 and by_e[e] > 0), None)
+            return round((by_e[c_e] / p_v - 1.0) * 100.0, 2) if p_v else None
+
+        rpo_yoy = _inst_yoy(rpo_rows)
+        def_yoy = _inst_yoy(def_rows)
+
+        # TTM EPS
+        av_eps = sorted([r for r in eps_rows_raw if r["filed"] <= fdate], key=lambda x: (x["end"], x["filed"]), reverse=True)
+        eps_by_e: dict[str, float] = {}
+        for r in av_eps:
+            if r["end"] not in eps_by_e:
+                eps_by_e[r["end"]] = r["val"]
+        se_eps = sorted(eps_by_e.keys(), reverse=True)
+        ttm_eps = round(sum(eps_by_e[e] for e in se_eps[:4]), 2) if len(se_eps) >= 4 else None
+
+        out.append(
+            {
+                "filed": fdate,
+                "end": latest_end,
+                "rev_yoy_pct": rev_yoy,
+                "ttm_revenue": ttm_rev,
+                "gross_margin_pct": gm_pct,
+                "fcf": fcf_val,
+                "rpo_yoy_pct": rpo_yoy,
+                "deferred_yoy_pct": def_yoy,
+                "ttm_eps": ttm_eps,
+            }
+        )
+    return out
+
+
+def _extract_filing_excerpts(cik: str, recent: dict[str, Any]) -> dict[str, Any]:
+    """Fetch latest 10-Q/10-K HTML and extract verbatim disclosures (inspired by desai-h/exitwise)."""
+    forms = recent.get("form", [])
+    idx = next((i for i, f in enumerate(forms) if f in ("10-Q", "10-K")), None)
+    if idx is None:
+        return {"available": False}
+    form = forms[idx]
+    fdate = recent["filingDate"][idx]
+    report_date = recent.get("reportDate", [""])[idx] if idx < len(recent.get("reportDate", [])) else fdate
+    acc = recent["accessionNumber"][idx].replace("-", "")
+    doc = recent["primaryDocument"][idx]
+    url = f"https://www.sec.gov/Archives/edgar/data/{int(cik)}/{acc}/{doc}"
+
+    out: dict[str, Any] = {
+        "available": True,
+        "form": form,
+        "filing_date": fdate,
+        "report_date": report_date,
+        "url": url,
+        "categories": {
+            "order_book_rpo": [],
+            "customer_exposure": [],
+            "procurement_costs": [],
+            "debt_and_convertibles": [],
+        },
+        "conversion_rates": [],
+    }
+    try:
+        with httpx.Client(timeout=15.0, headers=_sec_headers()) as client:
+            resp = client.get(url)
+            if resp.status_code != 200:
+                return out
+            raw_html = resp.text[:3_500_000]  # cap huge 10-K HTML for safety/speed
+        cleaned = re.sub(r"<(script|style)[^>]*>.*?</\1>", " ", raw_html, flags=re.I | re.S)
+        text = " ".join(html.unescape(re.sub(r"<[^>]+>", " ", cleaned)).split())
+        sentences = re.split(r"(?<=[.!?]) +", text)
+
+        patterns = {
+            "order_book_rpo": r"remaining performance obligations?|contracted backlog|commitments? of \$|multi-year (?:contracts?|commitments?)|annualized revenue",
+            "customer_exposure": r"customers? (?:accounted|represented|exceeded|with annualized)|(?:one|single|largest|significant|major) (?:direct )?customer|sales to .{1,40}%",
+            "procurement_costs": r"co-location|bandwidth|cost of revenue (?:consists|increased|decreased)|third-party (?:data center|cloud|supplier|procurement)|gross margin (?:increased|decreased)",
+            "debt_and_convertibles": r"conversion (?:price|rate)|capped calls?|senior (?:unsecured )?notes|revolving credit|credit (?:facility|agreement)",
+        }
+        for key, pat in patterns.items():
+            hits = [s.strip() for s in sentences if 55 < len(s) < 520 and re.search(pat, s, re.I)]
+            deduped = list(dict.fromkeys(hits))
+            deduped.sort(key=lambda s: ("$" not in s and "%" not in s, len(s)))
+            out["categories"][key] = deduped[:4]
+
+        out["conversion_rates"] = list(
+            dict.fromkeys(re.findall(r"conversion rate of ([0-9]+(?:\.[0-9]+)?) shares.{0,110}?per \$ ?1,000", text, re.I))
+        )[:6]
+    except Exception as exc:
+        logger.warning("10-Q/10-K excerpt extraction failed for CIK %s: %s", cik, exc)
+    return out
+
+
+def _fetch_form4_xml(url: str, filing_date: str) -> list[dict[str, Any]]:
+    try:
+        with httpx.Client(timeout=10.0, headers=_sec_headers()) as client:
+            resp = client.get(url)
+            if resp.status_code != 200 or "<ownershipDocument" not in resp.text:
+                return []
+            root = ET.fromstring(resp.text)
+        owner = (root.findtext(".//rptOwnerName") or "Unknown Insider").strip()
+        is_dir = root.findtext(".//isDirector") in ("1", "true", "True")
+        title = (root.findtext(".//officerTitle") or ("Director" if is_dir else "Insider")).strip()
+        txs = []
+        for tx in root.findall(".//nonDerivativeTransaction"):
+            code = (tx.findtext(".//transactionCoding/transactionCode") or "").strip().upper()
+            if code not in ("P", "S"):  # Open-market Purchase or Sale ONLY
+                continue
+            dt = (tx.findtext(".//transactionDate/value") or filing_date).strip()
+            shares_s = tx.findtext(".//transactionAmounts/transactionShares/value")
+            price_s = tx.findtext(".//transactionAmounts/transactionPricePerShare/value")
+            try:
+                shares = float(shares_s) if shares_s else 0.0
+                price = float(price_s) if price_s else 0.0
+            except ValueError:
+                continue
+            if shares <= 0:
+                continue
+            txs.append(
+                {
+                    "date": dt,
+                    "filing_date": filing_date,
+                    "owner": owner,
+                    "title": title,
+                    "type": "Buy" if code == "P" else "Sell",
+                    "code": code,
+                    "shares": shares,
+                    "price": price,
+                    "value_usd": shares * price,
+                }
+            )
+        return txs
+    except Exception:
+        return []
+
+
+def _extract_insider_trading(cik: str, recent: dict[str, Any]) -> dict[str, Any]:
+    """Parse up to 12 most recent Form 4 XML filings for open-market insider buys/sells."""
+    forms = recent.get("form", [])
+    f4_items = []
+    for i, f in enumerate(forms):
+        if f == "4":
+            acc = recent["accessionNumber"][i].replace("-", "")
+            raw_doc = recent["primaryDocument"][i].split("/")[-1]
+            if not raw_doc.lower().endswith(".xml"):
+                continue
+            url = f"https://www.sec.gov/Archives/edgar/data/{int(cik)}/{acc}/{raw_doc}"
+            f4_items.append((url, recent["filingDate"][i]))
+            if len(f4_items) >= 12:
+                break
+
+    if not f4_items:
+        return {
+            "available": False,
+            "signal": "neutral",
+            "summary": "No recent Form 4 open-market filings found.",
+            "transactions": [],
+            "buy_value_180d": 0.0,
+            "sell_value_180d": 0.0,
+            "unique_buyers_180d": 0,
+            "unique_sellers_180d": 0,
+        }
+
+    all_txs: list[dict[str, Any]] = []
+    # Max 3 workers to remain gentle on SEC rate limit
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        futs = [pool.submit(_fetch_form4_xml, u, fd) for u, fd in f4_items]
+        for fut in as_completed(futs):
+            all_txs.extend(fut.result())
+
+    # Aggregate same owner + date + code into clean line items
+    agg: dict[tuple[str, str, str], dict[str, Any]] = {}
+    for tx in all_txs:
+        key = (tx["owner"], tx["date"], tx["code"])
+        if key not in agg:
+            agg[key] = {**tx}
+        else:
+            prev_s = agg[key]["shares"]
+            prev_v = agg[key]["value_usd"]
+            new_s = prev_s + tx["shares"]
+            new_v = prev_v + tx["value_usd"]
+            agg[key]["shares"] = new_s
+            agg[key]["value_usd"] = new_v
+            agg[key]["price"] = round(new_v / new_s, 2) if new_s > 0 else 0.0
+
+    grouped = sorted(agg.values(), key=lambda x: x["date"], reverse=True)
+    for g in grouped:
+        g["shares"] = round(g["shares"], 0)
+        g["price"] = round(g["price"], 2)
+        g["value_usd"] = round(g["value_usd"], 0)
+
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=180)).strftime("%Y-%m-%d")
+    recent_180 = [g for g in grouped if g["date"] >= cutoff]
+    buys = [g for g in recent_180 if g["code"] == "P"]
+    sells = [g for g in recent_180 if g["code"] == "S"]
+    buy_val = sum(g["value_usd"] for g in buys)
+    sell_val = sum(g["value_usd"] for g in sells)
+    u_buyers = len({g["owner"] for g in buys})
+    u_sellers = len({g["owner"] for g in sells})
+
+    if u_buyers >= 2 and buy_val > sell_val:
+        signal = "cluster_buying"
+        summary = f"Cluster open-market buying: {u_buyers} insiders bought ${buy_val:,.0f} over recent filings."
+    elif buy_val > 0 and buy_val > sell_val:
+        signal = "net_buying"
+        summary = f"Net open-market insider buying (${buy_val:,.0f} bought vs ${sell_val:,.0f} sold)."
+    elif u_sellers >= 3 and sell_val >= 1_000_000 and buy_val == 0:
+        signal = "cluster_selling"
+        summary = f"Cluster open-market selling: {u_sellers} insiders sold ${sell_val / 1e6:.2f}M with zero open-market buys."
+    elif sell_val > buy_val and sell_val > 0:
+        signal = "net_selling"
+        summary = f"Net insider selling (${sell_val / 1e6:.2f}M sold across {u_sellers} insiders; note: may include scheduled 10b5-1 plans)."
+    else:
+        signal = "neutral"
+        summary = "No open-market insider buy/sell transactions in the 12 most recent Form 4 filings."
+
+    return {
+        "available": True,
+        "signal": signal,
+        "summary": summary,
+        "buy_value_180d": round(buy_val, 0),
+        "sell_value_180d": round(sell_val, 0),
+        "unique_buyers_180d": u_buyers,
+        "unique_sellers_180d": u_sellers,
+        "transactions": grouped[:18],
+    }
+
+
 def fetch_sec_financials(ticker: str, force_refresh: bool = False) -> dict[str, Any] | None:
     sym = ticker.upper().strip()
-    cache_key = f"sec_data_v1_{sym}"
+    cache_key = f"sec_data_v2_{sym}"
     cache = get_cache()
     if not force_refresh:
         cached = cache.get(cache_key)
@@ -249,27 +617,24 @@ def fetch_sec_financials(ticker: str, force_refresh: bool = False) -> dict[str, 
     sic_desc = sub_json.get("sicDescription")
     sic = sub_json.get("sic")
 
-    # Extract 8-K Item 2.02 earnings release dates & recent filings
-    earnings_8k_dates: list[str] = []
-    recent_filings: list[dict[str, str]] = []
     recent = sub_json.get("filings", {}).get("recent", {})
     forms = recent.get("form", [])
     filing_dates = recent.get("filingDate", [])
     items_list = recent.get("items", [])
+
+    earnings_8k_dates: list[str] = []
+    recent_filings: list[dict[str, str]] = []
     for i in range(len(forms)):
         form = forms[i]
         fdate = filing_dates[i] if i < len(filing_dates) else ""
         items = items_list[i] if i < len(items_list) else []
-        if isinstance(items, str):
-            items_str = items
-        else:
-            items_str = ",".join(str(x) for x in items)
+        items_str = items if isinstance(items, str) else ",".join(str(x) for x in items)
         if form == "8-K" and "2.02" in items_str and fdate:
             earnings_8k_dates.append(fdate)
         if form in ("10-K", "10-Q", "8-K") and len(recent_filings) < 12:
             recent_filings.append({"form": form, "date": fdate, "items": items_str})
 
-    # Flow metrics (quarterly standalone)
+    # Core flow metrics
     revenue, rev_tag = _extract_flow_series(
         us_gaap,
         [
@@ -281,14 +646,16 @@ def fetch_sec_financials(ticker: str, force_refresh: bool = False) -> dict[str, 
             "RevenuesNetOfInterestExpense",
         ],
     )
+    cost_of_rev, _ = _extract_flow_series(
+        us_gaap, ["CostOfRevenue", "CostOfGoodsAndServicesSold", "CostOfGoodsSold"]
+    )
     gross_profit, gp_tag = _extract_flow_series(us_gaap, ["GrossProfit"])
     if not gross_profit and revenue:
-        cost_rev, _ = _extract_flow_series(
-            us_gaap, ["CostOfRevenue", "CostOfGoodsAndServicesSold", "CostOfGoodsSold"]
-        )
-        gross_profit = {d: revenue[d] - cost_rev[d] for d in revenue if d in cost_rev}
+        gross_profit = {d: revenue[d] - cost_of_rev[d] for d in revenue if d in cost_of_rev}
         gp_tag = "derived_rev_minus_cogs"
 
+    rd_exp, _ = _extract_flow_series(us_gaap, ["ResearchAndDevelopmentExpense", "ResearchAndDevelopmentExpenseExcludingAcquiredInProcessCost"])
+    sm_exp, _ = _extract_flow_series(us_gaap, ["SellingAndMarketingExpense", "SellingGeneralAndAdministrativeExpense"])
     op_income, _ = _extract_flow_series(us_gaap, ["OperatingIncomeLoss"])
     net_income, _ = _extract_flow_series(us_gaap, ["NetIncomeLoss", "ProfitLoss"])
     ocf, _ = _extract_flow_series(
@@ -302,10 +669,7 @@ def fetch_sec_financials(ticker: str, force_refresh: bool = False) -> dict[str, 
             "CapitalExpendituresIncurredButNotYetPaid",
         ],
     )
-    sbc, _ = _extract_flow_series(
-        us_gaap, ["ShareBasedCompensation", "AllocatedShareBasedCompensationExpense"]
-    )
-
+    sbc, _ = _extract_flow_series(us_gaap, ["ShareBasedCompensation", "AllocatedShareBasedCompensationExpense"])
     interest_income, int_inc_tag = _extract_flow_series(
         us_gaap,
         [
@@ -319,18 +683,16 @@ def fetch_sec_financials(ticker: str, force_refresh: bool = False) -> dict[str, 
     )
     interest_expense, int_exp_tag = _extract_flow_series(
         us_gaap,
-        [
-            "InterestExpense",
-            "InterestExpenseDebt",
-            "InterestExpenseNonoperating",
-        ],
+        ["InterestExpense", "InterestExpenseDebt", "InterestExpenseNonoperating"],
     )
 
-    # Balance sheet / point-in-time metrics
+    # Diluted EPS (USD/shares)
+    eps_diluted, _ = _extract_flow_series(us_gaap, ["EarningsPerShareDiluted", "EarningsPerShareBasic"], unit="USD/shares")
+
+    # Balance sheet / instant metrics
+    total_assets, _ = _extract_instant_series(us_gaap, ["Assets"])
     cash_pure, cash_tag = _extract_instant_series(us_gaap, ["CashAndCashEquivalentsAtCarryingValue"])
-    cash_incl_st, cash_st_tag = _extract_instant_series(
-        us_gaap, ["CashCashEquivalentsAndShortTermInvestments"]
-    )
+    cash_incl_st, cash_st_tag = _extract_instant_series(us_gaap, ["CashCashEquivalentsAndShortTermInvestments"])
     st_invest, st_tag = _extract_instant_series(
         us_gaap,
         [
@@ -341,11 +703,8 @@ def fetch_sec_financials(ticker: str, force_refresh: bool = False) -> dict[str, 
             "AvailableForSaleSecuritiesCurrent",
         ],
     )
-
-    # Build total cash & short-term marketable securities without double-counting
     cash_total: dict[str, float] = {}
-    all_cash_dates = set(cash_pure) | set(cash_incl_st) | set(st_invest)
-    for d in all_cash_dates:
+    for d in set(cash_pure) | set(cash_incl_st) | set(st_invest):
         if d in cash_incl_st:
             cash_total[d] = cash_incl_st[d]
         elif d in cash_pure:
@@ -353,7 +712,6 @@ def fetch_sec_financials(ticker: str, force_refresh: bool = False) -> dict[str, 
         elif d in st_invest:
             cash_total[d] = st_invest[d]
 
-    # Debt: sum convertible + long-term (current + noncurrent) cleanly
     conv_debt, conv_tag = _extract_instant_pair(
         us_gaap,
         ["ConvertibleDebtCurrent", "ConvertibleNotesPayableCurrent"],
@@ -370,37 +728,20 @@ def fetch_sec_financials(ticker: str, force_refresh: bool = False) -> dict[str, 
             ["DebtCurrent", "ShortTermBorrowings"],
             ["LongTermDebt", "LongTermDebtAndCapitalLeaseObligations"],
         )
+    total_debt = {d: conv_debt.get(d, 0.0) + lt_debt.get(d, 0.0) for d in set(conv_debt) | set(lt_debt)}
 
-    total_debt: dict[str, float] = {}
-    debt_dates = set(conv_debt) | set(lt_debt)
-    for d in debt_dates:
-        total_debt[d] = conv_debt.get(d, 0.0) + lt_debt.get(d, 0.0)
-
-    # Deferred Revenue ("unclaimed/unearned revenue")
     deferred_rev, def_tag = _extract_instant_pair(
-        us_gaap,
-        ["ContractWithCustomerLiabilityCurrent"],
-        ["ContractWithCustomerLiabilityNoncurrent"],
+        us_gaap, ["ContractWithCustomerLiabilityCurrent"], ["ContractWithCustomerLiabilityNoncurrent"]
     )
     deferred_curr, _ = _extract_instant_series(us_gaap, ["ContractWithCustomerLiabilityCurrent"])
     if not deferred_rev:
-        deferred_rev, def_tag = _extract_instant_pair(
-            us_gaap,
-            ["DeferredRevenueCurrent"],
-            ["DeferredRevenueNoncurrent"],
-        )
+        deferred_rev, def_tag = _extract_instant_pair(us_gaap, ["DeferredRevenueCurrent"], ["DeferredRevenueNoncurrent"])
         deferred_curr, _ = _extract_instant_series(us_gaap, ["DeferredRevenueCurrent"])
     if not deferred_rev:
-        deferred_rev, def_tag = _extract_instant_series(
-            us_gaap, ["ContractWithCustomerLiability", "DeferredRevenue"]
-        )
+        deferred_rev, def_tag = _extract_instant_series(us_gaap, ["ContractWithCustomerLiability", "DeferredRevenue"])
         deferred_curr = dict(deferred_rev)
 
     rpo, rpo_tag = _extract_instant_series(us_gaap, ["RevenueRemainingPerformanceObligation"])
-
-    # Normalize quarterly panel sorted chronologically (keep last 24 quarters)
-    all_q_dates = sorted(set(revenue) | set(cash_total) | set(deferred_rev))
-    all_q_dates = [d for d in all_q_dates if d >= "2019-01-01"]
 
     def _nearest_within(dmap: dict[str, float], target_date: str, max_days: int = 12) -> float | None:
         if target_date in dmap:
@@ -415,53 +756,78 @@ def fetch_sec_financials(ticker: str, force_refresh: bool = False) -> dict[str, 
                 best_val = v
         return best_val
 
-    quarters: list[dict[str, Any]] = []
-    # Keep canonical quarter dates anchored on revenue dates when available
     canon_dates = sorted(d for d in revenue if d >= "2019-01-01")
     if len(canon_dates) < 4:
-        canon_dates = all_q_dates
+        canon_dates = sorted(d for d in (set(revenue) | set(cash_total) | set(deferred_rev)) if d >= "2019-01-01")
 
+    quarters: list[dict[str, Any]] = []
     for d in canon_dates[-24:]:
         rev = revenue.get(d)
         gp = _nearest_within(gross_profit, d)
+        cogs = _nearest_within(cost_of_rev, d)
+        if cogs is None and rev is not None and gp is not None:
+            cogs = rev - gp
         oi = _nearest_within(op_income, d)
         ni = _nearest_within(net_income, d)
         o_cf = _nearest_within(ocf, d)
         c_ex = _nearest_within(capex, d)
         fcf = (o_cf - abs(c_ex)) if (o_cf is not None and c_ex is not None) else (o_cf if o_cf is not None else None)
-        sbc_v = _nearest_within(sbc, d)
-        i_inc = _nearest_within(interest_income, d)
-        i_exp = _nearest_within(interest_expense, d)
         cash_v = _nearest_within(cash_total, d)
         debt_v = _nearest_within(total_debt, d)
-        def_v = _nearest_within(deferred_rev, d)
-        def_c = _nearest_within(deferred_curr, d)
-        rpo_v = _nearest_within(rpo, d)
-
-        # Normalize expense sign to positive magnitude
-        i_exp_pos = abs(i_exp) if i_exp is not None else None
+        assets_v = _nearest_within(total_assets, d)
+        i_exp = _nearest_within(interest_expense, d)
 
         quarters.append(
             {
                 "date": d,
                 "revenue": rev,
+                "cost_of_revenue": cogs,
                 "gross_profit": gp,
+                "rd_expense": _nearest_within(rd_exp, d),
+                "sm_expense": _nearest_within(sm_exp, d),
                 "operating_income": oi,
                 "net_income": ni,
+                "eps_diluted": _nearest_within(eps_diluted, d),
                 "ocf": o_cf,
                 "capex": abs(c_ex) if c_ex is not None else None,
                 "fcf": fcf,
-                "sbc": sbc_v,
-                "interest_income": i_inc,
-                "interest_expense": i_exp_pos,
+                "sbc": _nearest_within(sbc, d),
+                "interest_income": _nearest_within(interest_income, d),
+                "interest_expense": abs(i_exp) if i_exp is not None else None,
+                "total_assets": assets_v,
                 "cash_and_st": cash_v,
                 "total_debt": debt_v,
                 "net_cash": (cash_v - debt_v) if (cash_v is not None and debt_v is not None) else cash_v,
-                "deferred_revenue": def_v,
-                "deferred_revenue_current": def_c,
-                "rpo": rpo_v,
+                "deferred_revenue": _nearest_within(deferred_rev, d),
+                "deferred_revenue_current": _nearest_within(deferred_curr, d),
+                "rpo": _nearest_within(rpo, d),
             }
         )
+
+    # Follow-the-Money YTD Cash Flow Sources & Uses (latest 10-Q/10-K reportDate)
+    latest_q_end = quarters[-1]["date"] if quarters else None
+    follow_money: dict[str, Any] = {"available": False}
+    if latest_q_end:
+        fm_vals = {
+            "operating_cash_flow": _extract_latest_ytd_flow(us_gaap, ["NetCashProvidedByUsedInOperatingActivities"], latest_q_end),
+            "investing_cash_flow": _extract_latest_ytd_flow(us_gaap, ["NetCashProvidedByUsedInInvestingActivities"], latest_q_end),
+            "financing_cash_flow": _extract_latest_ytd_flow(us_gaap, ["NetCashProvidedByUsedInFinancingActivities"], latest_q_end),
+            "capex": _extract_latest_ytd_flow(us_gaap, ["PaymentsToAcquirePropertyPlantAndEquipment"], latest_q_end),
+            "acquisitions": _extract_latest_ytd_flow(us_gaap, ["PaymentsToAcquireBusinessesNetOfCashAcquired"], latest_q_end),
+            "buybacks": _extract_latest_ytd_flow(us_gaap, ["PaymentsForRepurchaseOfCommonStock"], latest_q_end),
+            "dividends": _extract_latest_ytd_flow(us_gaap, ["PaymentsOfDividends", "PaymentsOfDividendsCommonStock"], latest_q_end),
+            "debt_issued": _extract_latest_ytd_flow(us_gaap, ["ProceedsFromIssuanceOfLongTermDebt", "ProceedsFromConvertibleDebt", "ProceedsFromIssuanceOfConvertibleDebt"], latest_q_end),
+            "debt_repaid": _extract_latest_ytd_flow(us_gaap, ["RepaymentsOfLongTermDebt", "RepaymentsOfConvertibleDebt"], latest_q_end),
+        }
+        if any(v is not None for v in fm_vals.values()):
+            follow_money = {"available": True, "period_end": latest_q_end, **{k: (abs(v) if k in ("capex", "acquisitions", "buybacks", "dividends", "debt_repaid") and v is not None else v) for k, v in fm_vals.items()}}
+
+    # Point-in-time filing snapshots for look-ahead-free backtest
+    pit_filings = _build_point_in_time_filings(us_gaap)
+
+    # Fetch 10-Q/10-K verbatim excerpts & Form 4 open-market insider trades
+    excerpts = _extract_filing_excerpts(cik, recent) if forms else {"available": False}
+    insiders = _extract_insider_trading(cik, recent) if forms else {"available": False, "signal": "neutral", "transactions": []}
 
     result = sanitize_json(
         {
@@ -471,6 +837,10 @@ def fetch_sec_financials(ticker: str, force_refresh: bool = False) -> dict[str, 
             "sic": sic,
             "sic_description": sic_desc,
             "quarters": quarters,
+            "point_in_time_filings": pit_filings,
+            "follow_the_money": follow_money,
+            "filing_excerpts": excerpts,
+            "insiders": insiders,
             "earnings_8k_dates": sorted(set(earnings_8k_dates), reverse=True)[:28],
             "recent_filings": recent_filings,
             "tags_used": {

@@ -1,4 +1,4 @@
-import type { AnalysisResponse, SearchResult } from './types';
+import type { AnalysisResponse, CompareItem, SearchResult } from './types';
 
 export async function searchStocks(query: string): Promise<SearchResult[]> {
   const q = query.trim();
@@ -22,4 +22,12 @@ export async function analyzeStock(symbol: string, refresh = false): Promise<Ana
     throw new Error(msg);
   }
   return res.json();
+}
+
+export async function compareStocks(symbols: string[]): Promise<CompareItem[]> {
+  if (!symbols.length) return [];
+  const res = await fetch(`/api/compare?tickers=${encodeURIComponent(symbols.slice(0, 3).join(','))}`);
+  if (!res.ok) return [];
+  const data = await res.json();
+  return data.items ?? [];
 }

@@ -157,7 +157,7 @@ def _pick_peer_group(symbol: str, sector: str | None, industry: str | None) -> t
 
 def _fetch_single_peer(sym: str) -> dict[str, Any] | None:
     cache = get_cache()
-    ck = f"peer_metric_v1_{sym}"
+    ck = f"peer_metric_v2_{sym}"
     cached = cache.get(ck)
     if cached:
         return cached
@@ -179,6 +179,10 @@ def _fetch_single_peer(sym: str) -> dict[str, Any] | None:
 
         rev_growth = info.get("revenueGrowth")
         gross_margin = info.get("grossMargins")
+        op_margin = info.get("operatingMargins")
+        prof_margin = info.get("profitMargins")
+        gm_pct = round(gross_margin * 100.0, 1) if gross_margin is not None else None
+        cogs_pct = round(100.0 - gm_pct, 1) if gm_pct is not None else None
         out = sanitize_json(
             {
                 "symbol": sym,
@@ -186,9 +190,15 @@ def _fetch_single_peer(sym: str) -> dict[str, Any] | None:
                 "price": round(price, 2) if price else None,
                 "market_cap": info.get("marketCap"),
                 "revenue_growth_pct": round(rev_growth * 100.0, 1) if rev_growth is not None else None,
-                "gross_margin_pct": round(gross_margin * 100.0, 1) if gross_margin is not None else None,
+                "gross_margin_pct": gm_pct,
+                "cogs_pct_rev": cogs_pct,
+                "op_margin_pct": round(op_margin * 100.0, 1) if op_margin is not None else None,
+                "profit_margin_pct": round(prof_margin * 100.0, 1) if prof_margin is not None else None,
+                "trailing_pe": round(float(info["trailingPE"]), 1) if info.get("trailingPE") else None,
                 "forward_pe": round(float(info["forwardPE"]), 1) if info.get("forwardPE") else None,
+                "price_to_sales": round(float(info["priceToSalesTrailing12Months"]), 1) if info.get("priceToSalesTrailing12Months") else None,
                 "ev_to_revenue": round(float(info["enterpriseToRevenue"]), 1) if info.get("enterpriseToRevenue") else None,
+                "free_cashflow": info.get("freeCashflow"),
                 "ret_3m_pct": round(ret_3m, 1) if ret_3m is not None else None,
                 "ret_6m_pct": round(ret_6m, 1) if ret_6m is not None else None,
             }
@@ -452,6 +462,7 @@ def fetch_stock_market_data(symbol: str) -> dict[str, Any]:
                 "total_debt": info.get("totalDebt"),
                 "free_cashflow": info.get("freeCashflow"),
                 "operating_cashflow": info.get("operatingCashflow"),
+                "shares_outstanding": info.get("sharesOutstanding"),
                 "short_percent_of_float": info.get("shortPercentOfFloat"),
             },
             "prices": prices,

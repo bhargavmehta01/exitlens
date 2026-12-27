@@ -10,9 +10,13 @@ export interface QuarterPoint {
   date: string;
   label: string;
   revenue: number | null;
+  cost_of_revenue: number | null;
   gross_profit: number | null;
+  rd_expense: number | null;
+  sm_expense: number | null;
   operating_income: number | null;
   net_income: number | null;
+  eps_diluted: number | null;
   ocf: number | null;
   capex: number | null;
   fcf: number | null;
@@ -20,6 +24,7 @@ export interface QuarterPoint {
   interest_income: number | null;
   interest_expense: number | null;
   net_interest: number | null;
+  total_assets: number | null;
   cash_and_st: number | null;
   total_debt: number | null;
   net_cash: number | null;
@@ -27,6 +32,9 @@ export interface QuarterPoint {
   deferred_revenue_current: number | null;
   rpo: number | null;
   gross_margin_pct: number | null;
+  cogs_pct_rev: number | null;
+  rd_pct_rev: number | null;
+  sm_pct_rev: number | null;
   op_margin_pct: number | null;
   fcf_margin_pct: number | null;
   sbc_pct_rev: number | null;
@@ -40,6 +48,15 @@ export interface Pillar {
   weight: number;
   score: number;
   summary: string;
+}
+
+export interface LensCard {
+  name: string;
+  subtitle: string;
+  signal: 'Buy' | 'Hold' | 'Trim' | 'Sell';
+  score_buy: number;
+  score_sell: number;
+  rationale: string;
 }
 
 export interface EarningsEvent {
@@ -64,6 +81,101 @@ export interface RegimeRow {
   ann_return_pct: number | null;
   median_monthly_pct: number | null;
   win_rate_pct: number | null;
+}
+
+export interface AnomalyItem {
+  date: string;
+  close: number;
+  ret_1d_pct: number;
+  vol_zscore: number;
+  range_pct: number;
+  kind: 'accumulation' | 'distribution' | 'volatility_shock';
+  score: number;
+}
+
+export interface InsiderTx {
+  date: string;
+  filing_date: string;
+  owner: string;
+  title: string;
+  type: 'Buy' | 'Sell';
+  code: 'P' | 'S';
+  shares: number;
+  price: number;
+  value_usd: number;
+}
+
+export interface BacktestDecision {
+  date: string;
+  end_date: string;
+  filed_used: string | null;
+  period_end: string | null;
+  close: number;
+  buy_score: number;
+  sell_score: number;
+  exitwise_flags: number;
+  signal: 'BUY_ZONE' | 'HOLD' | 'SELL_REVIEW';
+  forward_ret_pct: number;
+  outcome: 'correct' | 'missed';
+}
+
+export interface BacktestHorizon {
+  horizon_sessions: number;
+  total_decisions: number;
+  sell_signals: number;
+  sell_avoided_losses: number;
+  sell_hit_rate_pct: number | null;
+  sell_avg_forward_ret_pct: number | null;
+  mean_sale_advantage_pct: number | null;
+  buy_signals: number;
+  buy_positive: number;
+  buy_hit_rate_pct: number | null;
+  buy_avg_forward_ret_pct: number | null;
+  hold_signals: number;
+  hold_avg_forward_ret_pct: number | null;
+  all_avg_forward_ret_pct: number | null;
+  verdict: string;
+  equity_curve: { date: string; strategy_idx: number; bh_idx: number; signal: string }[];
+  strategy_stats: { total_ret_pct: number; max_dd_pct: number; sharpe: number | null };
+  buy_and_hold_stats: { total_ret_pct: number; max_dd_pct: number; sharpe: number | null };
+  decisions: BacktestDecision[];
+}
+
+export interface CompareItem {
+  symbol: string;
+  name?: string;
+  error?: string;
+  price?: number;
+  market_cap?: number | null;
+  action_zone?: string;
+  buy_score?: number;
+  sell_score?: number;
+  high_52w_label?: string;
+  rev_yoy_pct?: number | null;
+  rpo_yoy_pct?: number | null;
+  gross_margin_pct?: number | null;
+  cogs_pct_rev?: number | null;
+  op_margin_pct?: number | null;
+  fcf_margin_pct?: number | null;
+  forward_pe?: number | null;
+  ev_to_revenue?: number | null;
+  implied_10y_growth_pct?: number | null;
+  cash_pct_of_assets?: number | null;
+  cash_is_material?: boolean;
+  insider_signal?: string;
+  backtest_60d_sell_hit_pct?: number | null;
+  backtest_60d_buy_avg_pct?: number | null;
+  sharpe_5y?: number | null;
+  peer_pe_premium_flag?: boolean;
+}
+
+export interface DisciplineConfig {
+  shares: string;
+  costBasis: string;
+  entryDate: string;
+  targetReturnPct: string;
+  lossLimitPct: string;
+  riskAppetite: 'conservative' | 'balanced' | 'aggressive';
 }
 
 export interface AnalysisResponse {
@@ -111,12 +223,25 @@ export interface AnalysisResponse {
     pillars: Pillar[];
     patterns_to_watch: string[];
   };
+  buy_readiness: {
+    score: number;
+    action_zone: string;
+    bull_signals: string[];
+  };
+  multi_lens: LensCard[];
+  high_52w_synthesis: {
+    quadrant: 'healthy_breakout' | 'stretched_caution' | 'value_pullback' | 'falling_knife' | 'mid_range';
+    label: string;
+    explanation: string;
+  };
   business_model: {
     source: string;
     sic_description: string | null;
     archetype: string;
     monetization: string;
     key_drivers: string[];
+    moat_pillars: string[];
+    moat_risks: string[];
     plain_english_summary: string;
     unit_economics: {
       ttm_revenue: number | null;
@@ -125,14 +250,44 @@ export interface AnalysisResponse {
       ttm_fcf: number | null;
       revenue_growth_yoy_pct: number | null;
       gross_margin_pct: number | null;
+      gross_margin_delta_yoy_pp: number | null;
+      cogs_pct_rev: number | null;
+      rd_pct_rev: number | null;
+      sm_pct_rev: number | null;
       operating_margin_pct: number | null;
       fcf_margin_pct: number | null;
       sbc_pct_rev: number | null;
       rule_of_40: number | null;
       cash_to_debt_ratio: number | null;
     };
+    competitive_moat: {
+      cost_verdict: 'advantage' | 'disadvantage' | 'inline';
+      cost_summary: string;
+      company_cogs_pct: number | null;
+      peer_median_cogs_pct: number | null;
+      cogs_spread_pp: number | null;
+      company_gross_margin_pct: number | null;
+      peer_median_gross_margin_pct: number | null;
+      gm_spread_pp: number | null;
+      company_op_margin_pct: number | null;
+      peer_median_op_margin_pct: number | null;
+      op_spread_pp: number | null;
+      company_rev_growth_pct: number | null;
+      peer_median_rev_growth_pct: number | null;
+      rev_growth_spread_pp: number | null;
+      company_forward_pe: number | null;
+      peer_median_forward_pe: number | null;
+      peer_fpe_p25: number | null;
+      peer_fpe_p75: number | null;
+      fpe_vs_peer_ratio: number | null;
+      peer_pe_premium_flag: boolean;
+    };
     rate_cashflow_mechanics: {
-      rate_cashflow_effect: 'tailwind' | 'headwind' | 'neutral' | 'mixed_nim';
+      rate_cashflow_effect: 'tailwind' | 'headwind' | 'neutral' | 'mixed_nim' | 'non_core_immaterial';
+      cash_is_material: boolean;
+      cash_pct_of_assets: number | null;
+      total_assets: number | null;
+      materiality_note: string;
       label: string;
       headline: string;
       explanation: string;
@@ -149,6 +304,33 @@ export interface AnalysisResponse {
       low_rate_avg_q_int_income: number | null;
       high_rate_avg_q_int_income: number | null;
     };
+    follow_the_money: {
+      available: boolean;
+      period_end?: string;
+      operating_cash_flow?: number | null;
+      investing_cash_flow?: number | null;
+      financing_cash_flow?: number | null;
+      capex?: number | null;
+      acquisitions?: number | null;
+      buybacks?: number | null;
+      dividends?: number | null;
+      debt_issued?: number | null;
+      debt_repaid?: number | null;
+    };
+    filing_excerpts: {
+      available: boolean;
+      form?: string;
+      filing_date?: string;
+      report_date?: string;
+      url?: string;
+      categories?: {
+        order_book_rpo: string[];
+        customer_exposure: string[];
+        procurement_costs: string[];
+        debt_and_convertibles: string[];
+      };
+      conversion_rates?: string[];
+    };
     quarterly_history: QuarterPoint[];
     recent_filings: { form: string; date: string; items: string }[];
   };
@@ -160,6 +342,11 @@ export interface AnalysisResponse {
     pct_vs_sma50: number | null;
     pct_vs_sma200: number | null;
     rsi14: number | null;
+    atr14: number | null;
+    atr_stops: { conservative: number | null; balanced: number | null; aggressive: number | null };
+    macd_hist: number | null;
+    bb_pct_b: number | null;
+    obv_trend: 'accumulation' | 'distribution';
     high_52w: number;
     low_52w: number;
     pct_from_52w_high: number | null;
@@ -173,8 +360,91 @@ export interface AnalysisResponse {
     max_dd_5y_pct: number;
     ann_volatility_pct: number | null;
   };
+  risk_profile: {
+    risk_free_rate_pct: number;
+    ann_return_5y_pct: number;
+    ann_volatility_5y_pct: number | null;
+    sharpe_5y: number | null;
+    sortino_5y: number | null;
+    calmar_5y: number | null;
+    max_dd_5y_pct: number;
+    stress_downside_5d_pct: number | null;
+    stress_downside_20d_pct: number | null;
+    stress_downside_60d_pct: number | null;
+    underwater: { date: string; stock_dd_pct: number; spx_dd_pct: number | null }[];
+  };
+  valuation_bands: {
+    available: boolean;
+    metric?: string;
+    current?: number;
+    min?: number;
+    p25?: number;
+    median?: number;
+    p75?: number;
+    max?: number;
+    current_percentile?: number;
+    series: { date: string; ps: number }[];
+  };
+  reverse_dcf: {
+    available: boolean;
+    implied_10y_growth_pct?: number;
+    assumed_fcf_margin_pct?: number;
+    assumed_wacc_pct?: number;
+    terminal_fcf_multiple?: number;
+  };
+  what_if_defaults: {
+    price: number;
+    shares_outstanding: number | null;
+    enterprise_value: number | null;
+    net_cash: number | null;
+    cash_and_st: number | null;
+    cash_is_material: boolean;
+    ttm_revenue: number | null;
+    rev_growth_pct: number;
+    fcf_margin_pct: number;
+    wacc_pct: number;
+    implied_10y_growth_pct: number | null;
+    forward_eps: number | null;
+    forward_pe: number | null;
+    peer_pe_p25: number;
+    peer_pe_median: number;
+    peer_pe_p75: number;
+    ols_beta_10y: number | null;
+    ols_beta_cpi: number | null;
+    stress_downside_5d_pct: number | null;
+    stress_downside_20d_pct: number | null;
+    stress_downside_60d_pct: number | null;
+    worst_10pct_earnings_gap_pct: number | null;
+    atr14: number | null;
+  };
+  anomalies: {
+    available: boolean;
+    method?: string;
+    recent_count_30d: number;
+    latest_kind?: string | null;
+    anomalies: AnomalyItem[];
+  };
+  insiders: {
+    available: boolean;
+    signal: 'cluster_buying' | 'net_buying' | 'cluster_selling' | 'net_selling' | 'neutral';
+    summary: string;
+    buy_value_180d: number;
+    sell_value_180d: number;
+    unique_buyers_180d: number;
+    unique_sellers_180d: number;
+    transactions: InsiderTx[];
+  };
+  backtest: {
+    available: boolean;
+    reason?: string;
+    has_pit_sec?: boolean;
+    pit_filings_count?: number;
+    default_horizon?: string;
+    methodology?: string;
+    horizons?: Record<string, BacktestHorizon>;
+  };
   price_chart: {
-    prices: { date: string; close: number; volume: number; sma50: number | null; sma200: number | null }[];
+    prices: { date: string; close: number; volume: number; sma50: number | null; sma200: number | null; atr_stop: number | null }[];
     milestones: { date: string; label: string; kind: string; detail: string }[];
     macro_daily: {
       effr: { date: string; value: number }[];
@@ -247,6 +517,7 @@ export interface AnalysisResponse {
       avg_post_5d_pct: number | null;
       avg_beat_post_1d_pct: number | null;
       avg_miss_post_1d_pct: number | null;
+      worst_10pct_gap_pct: number | null;
       sell_the_news_count: number;
       sell_the_news_flag: boolean;
     };
@@ -266,6 +537,7 @@ export interface AnalysisResponse {
       rpo_yoy_pct: number | null;
       implied_billings: number | null;
       billings_yoy_pct: number | null;
+      book_to_bill_x: number | null;
       backlog_coverage_x: number | null;
       rev_yoy_pct: number | null;
     };
@@ -277,6 +549,7 @@ export interface AnalysisResponse {
       deferred_revenue_current: number | null;
       rpo: number | null;
       implied_billings: number | null;
+      book_to_bill_x: number | null;
       backlog_coverage_x: number | null;
       rev_yoy_pct: number | null;
       deferred_yoy_pct: number | null;
@@ -300,7 +573,12 @@ export interface AnalysisResponse {
       market_cap: number | null;
       revenue_growth_pct: number | null;
       gross_margin_pct: number | null;
+      cogs_pct_rev: number | null;
+      op_margin_pct: number | null;
+      profit_margin_pct: number | null;
+      trailing_pe: number | null;
       forward_pe: number | null;
+      price_to_sales: number | null;
       ev_to_revenue: number | null;
       ret_3m_pct: number | null;
       ret_6m_pct: number | null;

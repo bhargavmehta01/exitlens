@@ -1,0 +1,223 @@
+import React, { useMemo } from 'react';
+import type * as echarts from 'echarts';
+import { CalendarDays, Gauge, ShieldAlert } from 'lucide-react';
+import type { AnalysisResponse } from '../types';
+import { EChartBox } from './EChartBox';
+import { fmtPct } from '../utils/format';
+
+interface Props {
+  data: AnalysisResponse;
+  dark: boolean;
+}
+
+export const RiskAnalyticsSection: React.FC<Props> = ({ data, dark }) => {
+  const { risk_profile: rp, valuation_bands: vb, seasonality } = data;
+  const textColor = dark ? '#94a3b8' : '#64748b';
+  const gridColor = dark ? 'rgba(148,163,184,0.12)' : 'rgba(30,41,59,0.08)';
+
+  const underwaterOption = useMemo<echarts.EChartsOption>(() => ({
+    backgroundColor: 'transparent',
+    tooltip: {
+      trigger: 'axis',
+      backgroundColor: dark ? '#0f172a' : '#ffffff',
+      borderColor: dark ? 'rgba(148,163,184,0.25)' : 'rgba(30,41,59,0.12)',
+      textStyle: { color: dark ? '#f1f5f9' : '#1e293b', fontSize: 12 },
+      valueFormatter: (v) => (typeof v === 'number' ? `${v.toFixed(1)}%` : '—'),
+    },
+    legend: { top: 0, textStyle: { color: textColor, fontSize: 11 } },
+    grid: { left: 48, right: 16, top: 34, bottom: 28 },
+    xAxis: {
+      type: 'category',
+      data: rp.underwater.map((u) => u.date),
+      axisLabel: { color: textColor, fontSize: 10 },
+      axisLine: { lineStyle: { color: gridColor } },
+    },
+    yAxis: {
+      type: 'value',
+      max: 0,
+      axisLabel: { color: textColor, fontSize: 10, formatter: '{value}%' },
+      splitLine: { lineStyle: { color: gridColor } },
+    },
+    series: [
+      {
+        name: `${data.symbol} Drawdown`,
+        type: 'line',
+        data: rp.underwater.map((u) => u.stock_dd_pct),
+        showSymbol: false,
+        lineStyle: { width: 1.8, color: '#e11d48' },
+        areaStyle: { color: 'rgba(225,29,72,0.18)' },
+      },
+      {
+        name: 'S&P 500 Drawdown',
+        type: 'line',
+        data: rp.underwater.map((u) => u.spx_dd_pct),
+        showSymbol: false,
+        lineStyle: { width: 1.5, color: '#64748b', type: 'dashed' },
+      },
+    ],
+  }), [rp.underwater, data.symbol, dark, textColor, gridColor]);
+
+  const valBandsOption = useMemo<echarts.EChartsOption>(() => ({
+    backgroundColor: 'transparent',
+    tooltip: {
+      trigger: 'axis',
+      backgroundColor: dark ? '#0f172a' : '#ffffff',
+      borderColor: dark ? 'rgba(148,163,184,0.25)' : 'rgba(30,41,59,0.12)',
+      textStyle: { color: dark ? '#f1f5f9' : '#1e293b', fontSize: 12 },
+      valueFormatter: (v) => (typeof v === 'number' ? `${v.toFixed(1)}x` : '—'),
+    },
+    grid: { left: 48, right: 20, top: 28, bottom: 28 },
+    xAxis: {
+      type: 'category',
+      data: vb.series.map((s) => s.date),
+      axisLabel: { color: textColor, fontSize: 10 },
+      axisLine: { lineStyle: { color: gridColor } },
+    },
+    yAxis: {
+      type: 'value',
+      scale: true,
+      axisLabel: { color: textColor, fontSize: 10, formatter: '{value}x' },
+      splitLine: { lineStyle: { color: gridColor } },
+    },
+    series: [
+      {
+        name: 'Approx. P/S',
+        type: 'line',
+        data: vb.series.map((s) => s.ps),
+        showSymbol: false,
+        lineStyle: { width: 2.2, color: dark ? '#e0b973' : '#1e293b' },
+        markLine: {
+          symbol: 'none',
+          silent: true,
+          data: [
+            { yAxis: vb.p25, lineStyle: { color: '#10b981', type: 'dashed' }, label: { formatter: `25th: ${vb.p25}x`, color: '#10b981', fontSize: 10 } },
+            { yAxis: vb.median, lineStyle: { color: '#64748b', type: 'dashed' }, label: { formatter: `Med: ${vb.median}x`, color: textColor, fontSize: 10 } },
+            { yAxis: vb.p75, lineStyle: { color: '#e11d48', type: 'dashed' }, label: { formatter: `75th: ${vb.p75}x`, color: '#e11d48', fontSize: 10 } },
+          ] as never,
+        },
+      },
+    ],
+  }), [vb, dark, textColor, gridColor]);
+
+  const seasonOption = useMemo<echarts.EChartsOption>(() => ({
+    backgroundColor: 'transparent',
+    tooltip: {
+      trigger: 'axis',
+      axisPointer: { type: 'shadow' },
+      backgroundColor: dark ? '#0f172a' : '#ffffff',
+      borderColor: dark ? 'rgba(148,163,184,0.25)' : 'rgba(30,41,59,0.12)',
+      textStyle: { color: dark ? '#f1f5f9' : '#1e293b', fontSize: 12 },
+    },
+    grid: { left: 46, right: 16, top: 24, bottom: 26 },
+    xAxis: {
+      type: 'category',
+      data: seasonality.map((s) => s.month),
+      axisLabel: { color: textColor, fontSize: 11 },
+      axisLine: { lineStyle: { color: gridColor } },
+    },
+    yAxis: {
+      type: 'value',
+      axisLabel: { color: textColor, fontSize: 10, formatter: '{value}%' },
+      splitLine: { lineStyle: { color: gridColor } },
+    },
+    series: [
+      {
+        name: 'Avg Monthly Return %',
+        type: 'bar',
+        barMaxWidth: 32,
+        data: seasonality.map((s) => ({
+          value: s.avg_return_pct,
+          itemStyle: {
+            color: s.avg_return_pct >= 0 ? '#10b981' : '#e11d48',
+            borderRadius: s.avg_return_pct >= 0 ? [5, 5, 0, 0] : [0, 0, 5, 5],
+          },
+        })),
+        label: {
+          show: true,
+          position: 'top',
+          formatter: (p: { dataIndex: number }) => `${seasonality[p.dataIndex]?.win_rate_pct.toFixed(0)}%`,
+          color: textColor,
+          fontSize: 9,
+          fontFamily: 'JetBrains Mono',
+        },
+      },
+    ],
+  }), [seasonality, dark, textColor, gridColor]);
+
+  return (
+    <section className="space-y-5">
+      <div>
+        <span className="text-[11px] uppercase tracking-[0.14em] text-[var(--accent-gold)] font-semibold">
+          QuantStats Risk Profile &amp; 5Y Valuation Bands
+        </span>
+        <h2 className="font-serif-display text-3xl text-[var(--ink-primary)] mt-0.5">
+          Drawdown Pain, Tail Risk &amp; Historical Multiples
+        </h2>
+      </div>
+
+      {/* QuantStats Metrics Strip */}
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+        <Tile label="Sharpe (5Y)" value={rp.sharpe_5y !== null ? rp.sharpe_5y.toFixed(2) : '—'} sub={`Rf = ${rp.risk_free_rate_pct}%`} />
+        <Tile label="Sortino (5Y)" value={rp.sortino_5y !== null ? rp.sortino_5y.toFixed(2) : '—'} sub="Downside adjusted" />
+        <Tile label="Calmar Ratio" value={rp.calmar_5y !== null ? rp.calmar_5y.toFixed(2) : '—'} sub="Return / Max DD" />
+        <Tile label="5Y Max Drawdown" value={fmtPct(rp.max_dd_5y_pct, false)} sub={`Ann. Vol ${rp.ann_volatility_5y_pct ?? '—'}%`} />
+        <Tile label="10% Stress (20D)" value={rp.stress_downside_20d_pct !== null ? `-${rp.stress_downside_20d_pct.toFixed(1)}%` : '—'} sub={`5D: -${rp.stress_downside_5d_pct ?? '—'}%`} />
+        <Tile label="10% Stress (60D)" value={rp.stress_downside_60d_pct !== null ? `-${rp.stress_downside_60d_pct.toFixed(1)}%` : '—'} sub="Worst decile" />
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+        <div className="card-surface p-5 sm:p-6">
+          <div className="flex items-center gap-2 mb-1">
+            <ShieldAlert className="w-4 h-4 text-rose-500" />
+            <h3 className="font-serif-display text-2xl text-[var(--ink-primary)]">Underwater Drawdown vs S&amp;P 500</h3>
+          </div>
+          <p className="text-xs text-[var(--ink-muted)] mb-2">
+            Shows how deep and long investors spent underwater relative to the broad market
+          </p>
+          <EChartBox option={underwaterOption} height={260} />
+        </div>
+
+        <div className="card-surface p-5 sm:p-6">
+          <div className="flex items-center justify-between gap-2 flex-wrap mb-1">
+            <div className="flex items-center gap-2">
+              <Gauge className="w-4 h-4 text-[var(--accent-gold)]" />
+              <h3 className="font-serif-display text-2xl text-[var(--ink-primary)]">5Y Historical P/S Band</h3>
+            </div>
+            {vb.available && (
+              <span className="font-mono-num text-xs px-2.5 py-0.5 rounded-full bg-[var(--accent-gold-soft)] text-[var(--ink-primary)]">
+                Current: {vb.current}x ({vb.current_percentile?.toFixed(0)}th pct)
+              </span>
+            )}
+          </div>
+          <p className="text-xs text-[var(--ink-muted)] mb-2">
+            Comparing {data.symbol} to its own 5-year multiple history (25th / median / 75th percentiles)
+          </p>
+          {vb.available ? (
+            <EChartBox option={valBandsOption} height={260} />
+          ) : (
+            <div className="h-[260px] grid place-items-center text-xs text-[var(--ink-muted)] subtle-surface">
+              Insufficient quarterly revenue history to construct 5Y valuation bands.
+            </div>
+          )}
+        </div>
+      </div>
+
+      <div className="card-surface p-5 sm:p-6">
+        <div className="flex items-center gap-2 mb-1">
+          <CalendarDays className="w-4 h-4 text-[var(--accent-gold)]" />
+          <h3 className="font-serif-display text-2xl text-[var(--ink-primary)]">5Y Monthly Seasonality</h3>
+        </div>
+        <p className="text-xs text-[var(--ink-muted)] mb-2">Average monthly return % (top labels show win rate %)</p>
+        <EChartBox option={seasonOption} height={220} />
+      </div>
+    </section>
+  );
+};
+
+const Tile: React.FC<{ label: string; value: string; sub?: string }> = ({ label, value, sub }) => (
+  <div className="card-surface px-4 py-3">
+    <div className="text-[10px] uppercase tracking-wider text-[var(--ink-muted)]">{label}</div>
+    <div className="font-mono-num text-xl font-semibold text-[var(--ink-primary)] mt-0.5">{value}</div>
+    {sub && <div className="text-[10px] text-[var(--ink-muted)]">{sub}</div>}
+  </div>
+);
