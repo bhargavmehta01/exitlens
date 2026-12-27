@@ -10,6 +10,10 @@ services:
       - EXITLENS_DATA_DIR=/app/data
       - EXITLENS_STATIC_DIR=/app/static
       - SEC_USER_AGENT=ExitLens/1.0 (contact@mehtaghar.com)
+      - SCHWAB_APP_KEY=${SCHWAB_APP_KEY:-}
+      - SCHWAB_APP_SECRET=${SCHWAB_APP_SECRET:-}
+      - SCHWAB_CALLBACK_URL=${SCHWAB_CALLBACK_URL:-https://stocks.mehtaghar.com/api/schwab/callback}
+      - EXITLENS_ENCRYPTION_KEY=${EXITLENS_ENCRYPTION_KEY:-}
     volumes:
       - ./data:/app/data
 
