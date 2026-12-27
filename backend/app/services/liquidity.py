@@ -122,21 +122,30 @@ def _fetch_nyfed_sofr() -> list[dict[str, Any]]:
             for row in r.json().get("refRates", []):
                 d = (row.get("effectiveDate") or "").strip()
                 rate = row.get("percentRate")
-                if not d or rate is None:
+                if not d or rate in (None, "", "NA"):
+                    continue
+                try:
+                    rate_f = float(rate)
+                except (ValueError, TypeError):
                     continue
                 p1 = row.get("percentPercentile1")
                 p99 = row.get("percentPercentile99")
-                tail_bps = round((float(p99) - float(p1)) * 100.0, 1) if (p1 is not None and p99 is not None) else None
+                tail_bps = None
+                try:
+                    if p1 not in (None, "", "NA") and p99 not in (None, "", "NA"):
+                        tail_bps = round((float(p99) - float(p1)) * 100.0, 1)
+                except (ValueError, TypeError):
+                    tail_bps = None
                 out.append(
                     {
                         "date": d,
-                        "sofr": float(rate),
+                        "sofr": rate_f,
                         "tail_bps": tail_bps,
                     }
                 )
-            out.sort(key=lambda x: x["date"])
     except Exception as exc:
         logger.warning("NYFed SOFR fetch failed: %s", exc)
+    out.sort(key=lambda x: x["date"])
     return out
 
 

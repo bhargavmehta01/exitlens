@@ -191,6 +191,7 @@ def test_us_net_liquidity_bundle():
     assert sn["soma_t"] > 4.0
     assert sn["tga_b"] > 0
     assert sn["move"] > 0
+    assert sn["sofr"] is not None and sn["sofr"] > 1.0
     assert len(liq["weekly_series"]) >= 100
 
 
