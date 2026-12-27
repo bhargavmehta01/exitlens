@@ -51,7 +51,48 @@ def _classify_archetype(info: dict[str, Any], latest_gm: float | None, has_defer
     ind = (info.get("industry") or "").lower()
     sec = (info.get("sector") or "").lower()
     summary = (info.get("summary") or "").lower()
+    qtype = (info.get("quote_type") or "").upper()
 
+    if qtype in ("ETF", "MUTUALFUND", "INDEX"):
+        return {
+            "archetype": "Exchange-Traded Fund (ETF)",
+            "monetization": "Tracks a basket of underlying securities, commodities, or thematic indices for a low management fee.",
+            "key_drivers": ["Underlying index / commodity price trend", "Expense ratio & tracking error", "Macro rate & liquidity flows"],
+            "moat_pillars": ["Diversification across underlying holdings", "Deep secondary-market liquidity"],
+            "moat_risks": ["Underlying sector/commodity drawdown", "Tracking drag or fee competition"],
+        }
+    if "reit" in ind or "real estate" in sec:
+        if "mortgage" in ind:
+            return {
+                "archetype": "Mortgage REIT (mREIT)",
+                "monetization": "Invests in agency/non-agency MBS, mortgage servicing rights (MSRs), and loans—earning net interest spread minus repo/hedging funding costs.",
+                "key_drivers": ["Book value per share (BVPS)", "Net interest spread & repo funding costs", "MBS spreads & yield-curve slope", "Dividend coverage & leverage"],
+                "moat_pillars": ["Scaled hedging & securitization platform", "Mortgage origination/servicing synergy", "Diversified funding & liquidity access"],
+                "moat_risks": ["Interest-rate volatility (^MOVE) eroding BVPS", "Prepayment / extension risk", "Repo spread widening & dividend cuts"],
+            }
+        return {
+            "archetype": "Equity REIT / Real Estate",
+            "monetization": "Owns and leases income-producing properties, distributing most taxable income as dividends funded by FFO/AFFO.",
+            "key_drivers": ["Funds From Operations (FFO/AFFO)", "Occupancy & same-store NOI growth", "Debt maturities & cap rates", "Interest-rate sensitivity"],
+            "moat_pillars": ["Irreplaceable property locations & long leases", "Inflation-linked rent escalators"],
+            "moat_risks": ["Higher refinancing costs", "Cap-rate expansion", "Tenant vacancy or sector oversupply"],
+        }
+    if "aerospace" in ind or "defense" in ind:
+        return {
+            "archetype": "Aerospace & Defense Prime",
+            "monetization": "Designs, builds, and services commercial aircraft, defense platforms, and space systems under multi-year backlog & government contracts.",
+            "key_drivers": ["Commercial & defense delivery cadence", "Multi-year funded backlog & book-to-bill", "Program margins & free cash flow", "Supply-chain & FAA/DoD certification execution"],
+            "moat_pillars": ["Decades-long regulatory & safety certification barriers", "Global duopoly / oligopoly position & installed-base aftermarket", "Sovereign defense switching costs"],
+            "moat_risks": ["Fixed-price contract cost overruns", "Regulatory grounding or quality delays", "Tier-1 supplier bottlenecks & labor costs"],
+        }
+    if "utilities" in sec or "power" in ind:
+        return {
+            "archetype": "Utility / Independent Power Producer",
+            "monetization": "Generates, transmits, or sells electricity and capacity across regulated rate bases or wholesale power markets.",
+            "key_drivers": ["Power & capacity auction pricing", "AI data-center & grid load growth", "Capital spending & balance-sheet leverage", "Regulatory returns & fuel costs"],
+            "moat_pillars": ["Capital-intensive generation & transmission assets", "Nuclear/gas baseload scarcity & regional permits"],
+            "moat_risks": ["Wholesale power price cyclicality", "Capex overruns & rate-case pushback", "Higher long-term borrowing costs"],
+        }
     if "bank" in ind or ("credit services" in ind and "bank" in summary):
         return {
             "archetype": "Net Interest Financial",
@@ -59,6 +100,22 @@ def _classify_archetype(info: dict[str, Any], latest_gm: float | None, has_defer
             "key_drivers": ["Net interest margin (NIM)", "Loan & deposit growth", "Credit loss provisions", "Capital ratios & fee income"],
             "moat_pillars": ["Low-cost deposit franchise", "Regulatory & capital scale barrier", "Embedded corporate/institutional relationships"],
             "moat_risks": ["Rapid yield-curve inversions", "Credit cycle defaults", "Fintech deposit disintermediation"],
+        }
+    if "asset management" in ind or "capital markets" in ind or "insurance" in ind or "financial" in sec:
+        return {
+            "archetype": "Asset Manager / Financial Franchise",
+            "monetization": "Earns management fees, performance fees, trading spreads, or underwriting premiums tied to AUM, market levels, and risk pricing.",
+            "key_drivers": ["AUM & net client inflows", "Fee-rate stability & operating margin", "Market beta & credit cycle conditions", "Capital returns (buybacks/dividends)"],
+            "moat_pillars": ["Sticky institutional distribution & brand trust", "Scale operating leverage & proprietary benchmarks"],
+            "moat_risks": ["Passive fee compression", "Market drawdowns shrinking fee-earning AUM", "Redemption/credit-cycle stress"],
+        }
+    if "basic materials" in sec or any(k in ind for k in ("gold", "silver", "mining", "metals", "copper", "steel")):
+        return {
+            "archetype": "Materials / Mining Producer",
+            "monetization": "Produces industrial or precious metals/chemicals whose cash flows track realized commodity prices and unit production costs.",
+            "key_drivers": ["Realized commodity prices", "All-in sustaining cost (AISC)", "Production volumes & reserve life", "Capital discipline & balance sheet"],
+            "moat_pillars": ["Low-cost, long-life ore bodies or chemical plants", "Permitting & logistics barriers"],
+            "moat_risks": ["Commodity price swings", "Input/energy cost inflation", "Geopolitical/permitting risk"],
         }
     if "semiconductor" in ind:
         return {
@@ -68,7 +125,7 @@ def _classify_archetype(info: dict[str, Any], latest_gm: float | None, has_defer
             "moat_pillars": ["Software/CUDA or IP ecosystem lock-in", "Process-node & R&D scale barrier", "High customer switching costs in design-wins"],
             "moat_risks": ["Customer custom-silicon (ASIC) in-housing", "Cyclical capex digestion", "Export restrictions & foundry concentration"],
         }
-    if has_deferred and ("software" in ind or "cloud" in summary or "subscription" in summary or "cyber" in summary):
+    if has_deferred and sec in ("technology", "communication services") and any(k in ind for k in ("software", "cloud", "information technology")):
         return {
             "archetype": "Recurring Cloud / SaaS Platform",
             "monetization": "Sells recurring subscriptions & usage-based services billed upfront (creating contracted order book / RPO) and recognized over contract life.",
@@ -76,7 +133,7 @@ def _classify_archetype(info: dict[str, Any], latest_gm: float | None, has_defer
             "moat_pillars": ["High switching costs & multi-year RPO contracts", "Global edge/network effect & data flywheel", "Platform consolidation lowering customer TCO"],
             "moat_risks": ["Hyperscaler bundling (AWS/Azure/GCP)", "Price/procurement pressure from rivals", "Slowing enterprise seat/consumption expansion"],
         }
-    if "software" in ind or "internet" in ind or "interactive media" in ind:
+    if sec in ("technology", "communication services") and ("software" in ind or "internet" in ind or "interactive media" in ind):
         return {
             "archetype": "Digital Platform / Ecosystem",
             "monetization": "High-margin software, advertising, or marketplace ecosystem leveraging strong network effects and operating leverage.",
@@ -84,7 +141,15 @@ def _classify_archetype(info: dict[str, Any], latest_gm: float | None, has_defer
             "moat_pillars": ["Two-sided network effects & distribution", "Proprietary data & high switching costs", "Scale-driven R&D efficiency"],
             "moat_risks": ["AI search/interface disruption", "Regulatory/antitrust constraints", "Rising AI infrastructure capex"],
         }
-    if "retail" in ind or "consumer" in sec or "apparel" in ind or "restaurants" in ind:
+    if "industrial" in sec:
+        return {
+            "archetype": "Industrial / Manufacturing Operator",
+            "monetization": "Manufactures specialized equipment, infrastructure systems, or logistics services sold to commercial and government customers.",
+            "key_drivers": ["Order backlog & book-to-bill", "Pricing vs. input/procurement costs", "Capacity utilization & margins", "Macro industrial capex cycle"],
+            "moat_pillars": ["Installed-base aftermarket & service revenue", "Engineering scale & switching costs"],
+            "moat_risks": ["Cyclical capex downturns", "Supply-chain & raw-material inflation", "Fixed-cost deleverage"],
+        }
+    if "retail" in ind or "consumer" in sec or "apparel" in ind or "restaurants" in ind or "leisure" in ind:
         return {
             "archetype": "Consumer / Retail Franchise",
             "monetization": "Drives unit volume, brand pricing power, and inventory turnover across consumer discretionary or staple spending.",
@@ -2102,7 +2167,7 @@ def _compute_stock_liquidity_sensitivity(
 def analyze_ticker(symbol: str, force_refresh: bool = False) -> dict[str, Any]:
     sym = symbol.upper().strip()
     cache = get_cache()
-    ck = f"analysis_v7_{sym}"
+    ck = f"analysis_v8_{sym}"
     if not force_refresh:
         cached = cache.get(ck)
         if cached:
@@ -2113,7 +2178,14 @@ def analyze_ticker(symbol: str, force_refresh: bool = False) -> dict[str, Any]:
     sec = fetch_sec_financials(sym, force_refresh=force_refresh)
     info = market["info"]
 
-    peer_pulse = fetch_peer_pulse(sym, info.get("sector"), info.get("industry"))
+    peer_pulse = fetch_peer_pulse(
+        sym,
+        info.get("sector"),
+        info.get("industry"),
+        industry_key=info.get("industry_key"),
+        sector_key=info.get("sector_key"),
+        quote_type=info.get("quote_type"),
+    )
     business = _build_quarters_and_business_model(info, sec, market["yf_quarters"], macro.get("monthly", []), peer_pulse)
     all_quarters = business.pop("all_quarters", [])
 

@@ -13,10 +13,10 @@ from fastapi.testclient import TestClient
 
 from app.main import app
 from app.models import sanitize_json
-from app.services.analytics import analyze_ticker
+from app.services.analytics import _classify_archetype, analyze_ticker
 from app.services.auth import decrypt_secret, encrypt_secret, init_auth_db
 from app.services.liquidity import get_liquidity_bundle
-from app.services.market_data import fetch_trending_tickers, search_tickers
+from app.services.market_data import fetch_peer_pulse, fetch_trending_tickers, search_tickers
 from app.services.politicians import fetch_politician_trades, fetch_recent_congress_trades
 from app.services.portfolio import init_portfolio_db
 from app.services.schwab import init_schwab_db
@@ -193,6 +193,42 @@ def test_us_net_liquidity_bundle():
     assert sn["move"] > 0
     assert sn["sofr"] is not None and sn["sofr"] > 1.0
     assert len(liq["weekly_series"]) >= 100
+
+
+def test_dynamic_industry_peers_no_bigtech_leak():
+    big_tech = {"AAPL", "MSFT", "GOOGL", "AMZN", "META"}
+
+    ba_pp = fetch_peer_pulse("BA", "Industrials", "Aerospace & Defense", "aerospace-defense", "industrials", "EQUITY")
+    ba_syms = {p["symbol"] for p in ba_pp["peers"]}
+    print("BA peers:", ba_pp["group_label"], sorted(ba_syms))
+    assert len(ba_syms) >= 3
+    assert ba_syms.isdisjoint(big_tech)
+    assert ba_syms & {"GE", "RTX", "LMT", "GD", "NOC", "HWM", "SPCX"}
+
+    ritm_pp = fetch_peer_pulse("RITM", "Real Estate", "REIT - Mortgage", "reit-mortgage", "real-estate", "EQUITY")
+    ritm_syms = {p["symbol"] for p in ritm_pp["peers"]}
+    print("RITM peers:", ritm_pp["group_label"], sorted(ritm_syms))
+    assert len(ritm_syms) >= 3
+    assert ritm_syms.isdisjoint(big_tech)
+    assert ritm_syms & {"NLY", "AGNC", "STWD", "BXMT", "DX", "ARR"}
+
+    etf_pp = fetch_peer_pulse("SLVR", None, None, None, None, "ETF")
+    assert etf_pp["peers"] == []
+
+    ba_arch = _classify_archetype(
+        {"sector": "Industrials", "industry": "Aerospace & Defense", "summary": "aircraft defense cybersecurity systems", "quote_type": "EQUITY"},
+        latest_gm=10.0,
+        has_deferred=True,
+    )
+    assert "Aerospace" in ba_arch["archetype"]
+    assert "Cloud" not in ba_arch["archetype"]
+
+    ritm_arch = _classify_archetype(
+        {"sector": "Real Estate", "industry": "REIT - Mortgage", "summary": "mortgage servicing rights", "quote_type": "EQUITY"},
+        latest_gm=93.0,
+        has_deferred=False,
+    )
+    assert "Mortgage REIT" in ritm_arch["archetype"]
 
 
 def test_auth_isolation_and_3_account_schwab_csv():

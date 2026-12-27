@@ -18,8 +18,23 @@ from app.services.sec_edgar import search_sec_tickers
 logger = logging.getLogger(__name__)
 
 PEER_TTL = 1800
+PEER_LIST_TTL = 24 * 3600
 TRENDING_CACHE_KEY = "trending_tickers_v1"
 TRENDING_TTL = 600
+
+SECTOR_FALLBACK_PEERS: dict[str, list[str]] = {
+    "Industrials": ["GE", "RTX", "HON", "CAT", "LMT", "UNP", "DE"],
+    "Real Estate": ["PLD", "AMT", "EQIX", "O", "SPG", "NLY", "AGNC"],
+    "Utilities": ["NEE", "SO", "DUK", "CEG", "VST", "AEP", "SRE"],
+    "Financial Services": ["JPM", "BAC", "BLK", "GS", "MS", "SPGI", "CB"],
+    "Basic Materials": ["LIN", "SHW", "FCX", "NEM", "APD", "ECL", "NUE"],
+    "Communication Services": ["GOOGL", "META", "NFLX", "DIS", "TMUS", "VZ", "T"],
+    "Energy": ["XOM", "CVX", "COP", "SLB", "EOG", "MPC"],
+    "Healthcare": ["LLY", "UNH", "JNJ", "ABBV", "MRK", "ISRG", "TMO"],
+    "Consumer Cyclical": ["AMZN", "HD", "MCD", "NKE", "SBUX", "LOW", "BKNG"],
+    "Consumer Defensive": ["WMT", "COST", "PG", "KO", "PEP", "TGT", "CL"],
+    "Technology": ["MSFT", "NVDA", "AAPL", "ORCL", "AVGO", "ADBE", "CRM"],
+}
 
 CURATED_PEERS: dict[str, dict[str, Any]] = {
     "cloud_infra": {
@@ -121,48 +136,106 @@ def search_tickers(query: str, limit: int = 8) -> list[dict[str, Any]]:
     return results[:limit]
 
 
-def _pick_peer_group(symbol: str, sector: str | None, industry: str | None) -> tuple[str, str, list[str]]:
+def _clean_peer_symbols(raw_list: list[Any], exclude_sym: str) -> list[str]:
+    out: list[str] = []
+    ex = exclude_sym.upper()
+    for item in raw_list:
+        s = str(item or "").upper().strip()
+        if not s or s == ex or s in out:
+            continue
+        if re.fullmatch(r"[A-Z]{1,5}(?:-[A-Z])?", s):
+            out.append(s)
+    return out
+
+
+def _fetch_yf_industry_peers(industry_key: str) -> list[str]:
+    key = industry_key.strip().lower()
+    if not key:
+        return []
+    cache = get_cache()
+    ck = f"yf_industry_peers_v1_{key}"
+    cached = cache.get(ck)
+    if isinstance(cached, list):
+        return cached
+    syms: list[str] = []
+    try:
+        tc = yf.Industry(key).top_companies
+        if tc is not None and not tc.empty:
+            syms = _clean_peer_symbols(tc.index.tolist(), "")[:15]
+        if syms:
+            cache.set(ck, syms, PEER_LIST_TTL)
+    except Exception as exc:
+        logger.warning("yf.Industry peer lookup failed for %s: %s", key, exc)
+    return syms
+
+
+def _fetch_yf_sector_peers(sector_key: str) -> list[str]:
+    key = sector_key.strip().lower()
+    if not key:
+        return []
+    cache = get_cache()
+    ck = f"yf_sector_peers_v1_{key}"
+    cached = cache.get(ck)
+    if isinstance(cached, list):
+        return cached
+    syms: list[str] = []
+    try:
+        tc = yf.Sector(key).top_companies
+        if tc is not None and not tc.empty:
+            syms = _clean_peer_symbols(tc.index.tolist(), "")[:15]
+        if syms:
+            cache.set(ck, syms, PEER_LIST_TTL)
+    except Exception as exc:
+        logger.warning("yf.Sector peer lookup failed for %s: %s", key, exc)
+    return syms
+
+
+def _pick_peer_group(
+    symbol: str,
+    sector: str | None,
+    industry: str | None,
+    industry_key: str | None = None,
+    sector_key: str | None = None,
+    quote_type: str | None = None,
+) -> tuple[str, str, list[str]]:
     sym = symbol.upper()
+    etf = SECTOR_TO_ETF.get(sector or "", "SPY")
+
+    # Never compare ETFs / funds / indices against corporate operating stocks
+    if (quote_type or "").upper() in ("ETF", "MUTUALFUND", "INDEX"):
+        return "Exchange-Traded Fund (ETF)", etf, []
+
+    # 1. Exact curated match for flagship tickers
     for _, group in CURATED_PEERS.items():
         if sym in group["tickers"]:
-            peers = [t for t in group["tickers"] if t != sym][:5]
+            peers = [t for t in group["tickers"] if t != sym][:8]
             return group["label"], group["etf"], peers
 
-    ind = (industry or "").lower()
-    sec = (sector or "").lower()
-    if any(k in ind for k in ("software", "cloud", "cyber", "internet content")):
-        g = CURATED_PEERS["cloud_infra"]
-        return g["label"], g["etf"], [t for t in g["tickers"] if t != sym][:5]
-    if "semiconductor" in ind:
-        g = CURATED_PEERS["semiconductors"]
-        return g["label"], g["etf"], [t for t in g["tickers"] if t != sym][:5]
-    if "bank" in ind:
-        g = CURATED_PEERS["banks"]
-        return g["label"], g["etf"], [t for t in g["tickers"] if t != sym][:5]
-    if "credit" in ind or "financial data" in ind:
-        g = CURATED_PEERS["payments"]
-        return g["label"], g["etf"], [t for t in g["tickers"] if t != sym][:5]
-    if "oil" in ind or "energy" in sec:
-        g = CURATED_PEERS["energy"]
-        return g["label"], g["etf"], [t for t in g["tickers"] if t != sym][:5]
-    if "health" in sec or "biotech" in ind or "drug" in ind:
-        g = CURATED_PEERS["healthcare"]
-        return g["label"], g["etf"], [t for t in g["tickers"] if t != sym][:5]
-    if "auto" in ind:
-        g = CURATED_PEERS["ev_auto"]
-        return g["label"], g["etf"], [t for t in g["tickers"] if t != sym][:5]
-    if "consumer" in sec:
-        g = CURATED_PEERS["consumer"]
-        return g["label"], g["etf"], [t for t in g["tickers"] if t != sym][:5]
+    # 2. Dynamic exact industry peers from Yahoo Finance (covers ALL industries)
+    if industry_key:
+        ind_peers = _clean_peer_symbols(_fetch_yf_industry_peers(industry_key), sym)[:8]
+        if len(ind_peers) >= 3:
+            label = f"{industry} Peers" if industry else "Industry Peers"
+            return label, etf, ind_peers
 
-    etf = SECTOR_TO_ETF.get(sector or "", "SPY")
-    fallback = ["AAPL", "MSFT", "GOOGL", "AMZN", "META"]
-    return f"{sector or 'Broad Market'} Peers", etf, [t for t in fallback if t != sym][:5]
+    # 3. Dynamic same-sector peers from Yahoo Finance
+    if sector_key:
+        sec_peers = _clean_peer_symbols(_fetch_yf_sector_peers(sector_key), sym)[:8]
+        if len(sec_peers) >= 3:
+            return f"{sector or 'Sector'} Peers", etf, sec_peers
+
+    # 4. Same-sector static fallback (never unrelated Big Tech!)
+    if sector and sector in SECTOR_FALLBACK_PEERS:
+        fb = [t for t in SECTOR_FALLBACK_PEERS[sector] if t != sym][:8]
+        return f"{sector} Peers", etf, fb
+
+    # 5. Unknown sector -> return empty list instead of bogus unrelated companies
+    return "No Verified Industry Peers", etf, []
 
 
 def _fetch_single_peer(sym: str) -> dict[str, Any] | None:
     cache = get_cache()
-    ck = f"peer_metric_v2_{sym}"
+    ck = f"peer_metric_v3_{sym}"
     cached = cache.get(ck)
     if cached:
         return cached
@@ -192,6 +265,7 @@ def _fetch_single_peer(sym: str) -> dict[str, Any] | None:
             {
                 "symbol": sym,
                 "name": info.get("shortName") or info.get("longName") or sym,
+                "quote_type": (info.get("quoteType") or "EQUITY").upper(),
                 "price": round(price, 2) if price else None,
                 "market_cap": info.get("marketCap"),
                 "revenue_growth_pct": round(rev_growth * 100.0, 1) if rev_growth is not None else None,
@@ -215,9 +289,18 @@ def _fetch_single_peer(sym: str) -> dict[str, Any] | None:
         return None
 
 
-def fetch_peer_pulse(symbol: str, sector: str | None, industry: str | None) -> dict[str, Any]:
-    label, etf, peer_syms = _pick_peer_group(symbol, sector, industry)
-    peers: list[dict[str, Any]] = []
+def fetch_peer_pulse(
+    symbol: str,
+    sector: str | None,
+    industry: str | None,
+    industry_key: str | None = None,
+    sector_key: str | None = None,
+    quote_type: str | None = None,
+) -> dict[str, Any]:
+    label, etf, peer_syms = _pick_peer_group(
+        symbol, sector, industry, industry_key=industry_key, sector_key=sector_key, quote_type=quote_type
+    )
+    peers_raw: list[dict[str, Any]] = []
     etf_data: dict[str, Any] | None = None
 
     with ThreadPoolExecutor(max_workers=6) as pool:
@@ -226,12 +309,19 @@ def fetch_peer_pulse(symbol: str, sector: str | None, industry: str | None) -> d
         for fut in as_completed(futs):
             res = fut.result()
             if res:
-                peers.append(res)
+                peers_raw.append(res)
         etf_data = etf_fut.result()
 
-    # Preserve curated order
+    # Keep true equities with fundamental coverage, preserving relevance order, capped to top 5
     order = {s: i for i, s in enumerate(peer_syms)}
-    peers.sort(key=lambda x: order.get(x["symbol"], 99))
+    peers_raw.sort(key=lambda x: order.get(x["symbol"], 99))
+    eq_peers = [p for p in peers_raw if (p.get("quote_type") or "EQUITY") == "EQUITY"]
+    with_fin = [
+        p
+        for p in eq_peers
+        if any(p.get(k) is not None for k in ("gross_margin_pct", "op_margin_pct", "revenue_growth_pct", "forward_pe"))
+    ]
+    peers = (with_fin if len(with_fin) >= 2 else eq_peers)[:5]
 
     rev_growths = [p["revenue_growth_pct"] for p in peers if p.get("revenue_growth_pct") is not None]
     rets_3m = [p["ret_3m_pct"] for p in peers if p.get("ret_3m_pct") is not None]
@@ -462,7 +552,10 @@ def fetch_stock_market_data(symbol: str) -> dict[str, Any]:
                 "longName": info.get("longName") or info.get("shortName") or sym,
                 "shortName": info.get("shortName") or sym,
                 "sector": info.get("sector"),
+                "sector_key": info.get("sectorKey"),
                 "industry": info.get("industry"),
+                "industry_key": info.get("industryKey"),
+                "quote_type": info.get("quoteType"),
                 "country": info.get("country"),
                 "website": info.get("website"),
                 "exchange": info.get("exchange"),

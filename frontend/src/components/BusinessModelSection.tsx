@@ -209,57 +209,65 @@ export const BusinessModelSection: React.FC<Props> = ({ data, dark, onAskMetric 
           )}
         </div>
 
-        <EChartBox option={cogsChartOption} height={250} />
+        {pp.peers.length === 0 ? (
+          <div className="subtle-surface p-5 text-xs text-[var(--ink-muted)]">
+            No direct corporate peers applicable for this security (e.g., ETF, fund, or standalone structure).
+          </div>
+        ) : (
+          <>
+            <EChartBox option={cogsChartOption} height={250} />
 
-        <div className="flex items-center justify-between flex-wrap gap-2">
-          <TableSearchInput value={peerQuery} onChange={setPeerQuery} placeholder="Filter peers by ticker or name…" className="w-56" />
-          <span className="text-[10px] font-mono-num text-[var(--ink-muted)]">
-            Showing {filteredPeers.length} of {pp.peers.length} peers (+ target &amp; median pinned)
-          </span>
-        </div>
+            <div className="flex items-center justify-between flex-wrap gap-2">
+              <TableSearchInput value={peerQuery} onChange={setPeerQuery} placeholder="Filter peers by ticker or name…" className="w-56" />
+              <span className="text-[10px] font-mono-num text-[var(--ink-muted)]">
+                {pp.group_label} · Showing {filteredPeers.length} of {pp.peers.length} peers (+ target &amp; median pinned)
+              </span>
+            </div>
 
-        <div className="overflow-x-auto">
-          <table className="w-full text-xs">
-            <thead>
-              <tr className="text-[10px] text-[var(--ink-muted)] border-b border-[var(--border-subtle)]">
-                <SortableTh label="Company" sortKey="symbol" sort={peerSort} onToggle={(k) => setPeerSort((p) => toggleSort(p, k, 'asc'))} className="py-2" />
-                <SortableTh label="COGS % Rev" sortKey="cogs_pct_rev" sort={peerSort} onToggle={(k) => setPeerSort((p) => toggleSort(p, k, 'asc'))} align="right" className="py-2 px-2" />
-                <SortableTh label="Gross Mgn" sortKey="gross_margin_pct" sort={peerSort} onToggle={(k) => setPeerSort((p) => toggleSort(p, k, 'desc'))} align="right" className="py-2 px-2" />
-                <SortableTh label="Op Mgn" sortKey="op_margin_pct" sort={peerSort} onToggle={(k) => setPeerSort((p) => toggleSort(p, k, 'desc'))} align="right" className="py-2 px-2" />
-                <SortableTh label="Rev YoY" sortKey="revenue_growth_pct" sort={peerSort} onToggle={(k) => setPeerSort((p) => toggleSort(p, k, 'desc'))} align="right" className="py-2 px-2" />
-                <SortableTh label="Fwd P/E" sortKey="forward_pe" sort={peerSort} onToggle={(k) => setPeerSort((p) => toggleSort(p, k, 'asc'))} align="right" className="py-2 pl-2" />
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[var(--border-subtle)] font-mono-num">
-              <tr className="bg-[var(--accent-gold-soft)]/50 font-semibold">
-                <td className="py-2 font-sans text-[var(--ink-primary)]">{data.symbol} (Target)</td>
-                <td className="py-2 px-2 text-right">{fmtPct(moat.company_cogs_pct, false)}</td>
-                <td className="py-2 px-2 text-right">{fmtPct(moat.company_gross_margin_pct, false)}</td>
-                <td className={`py-2 px-2 text-right ${clsTone(moat.company_op_margin_pct)}`}>{fmtPct(moat.company_op_margin_pct)}</td>
-                <td className={`py-2 px-2 text-right ${clsTone(moat.company_rev_growth_pct)}`}>{fmtPct(moat.company_rev_growth_pct)}</td>
-                <td className="py-2 pl-2 text-right">{moat.company_forward_pe ? `${moat.company_forward_pe}x` : '—'}</td>
-              </tr>
-              {filteredPeers.map((p) => (
-                <tr key={p.symbol}>
-                  <td className="py-2 font-sans"><strong className="font-mono-num">{p.symbol}</strong> <span className="text-[var(--ink-muted)] hidden sm:inline">{p.name}</span></td>
-                  <td className="py-2 px-2 text-right">{fmtPct(p.cogs_pct_rev, false)}</td>
-                  <td className="py-2 px-2 text-right">{fmtPct(p.gross_margin_pct, false)}</td>
-                  <td className={`py-2 px-2 text-right ${clsTone(p.op_margin_pct)}`}>{fmtPct(p.op_margin_pct)}</td>
-                  <td className={`py-2 px-2 text-right ${clsTone(p.revenue_growth_pct)}`}>{fmtPct(p.revenue_growth_pct)}</td>
-                  <td className="py-2 pl-2 text-right text-[var(--ink-muted)]">{p.forward_pe ? `${p.forward_pe}x` : '—'}</td>
-                </tr>
-              ))}
-              <tr className="text-[var(--ink-muted)] italic">
-                <td className="py-2 font-sans">Peer Median</td>
-                <td className="py-2 px-2 text-right">{fmtPct(moat.peer_median_cogs_pct, false)}</td>
-                <td className="py-2 px-2 text-right">{fmtPct(moat.peer_median_gross_margin_pct, false)}</td>
-                <td className="py-2 px-2 text-right">{fmtPct(moat.peer_median_op_margin_pct)}</td>
-                <td className="py-2 px-2 text-right">{fmtPct(moat.peer_median_rev_growth_pct)}</td>
-                <td className="py-2 pl-2 text-right">{moat.peer_median_forward_pe ? `${moat.peer_median_forward_pe}x` : '—'}</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs">
+                <thead>
+                  <tr className="text-[10px] text-[var(--ink-muted)] border-b border-[var(--border-subtle)]">
+                    <SortableTh label="Company" sortKey="symbol" sort={peerSort} onToggle={(k) => setPeerSort((p) => toggleSort(p, k, 'asc'))} className="py-2" />
+                    <SortableTh label="COGS % Rev" sortKey="cogs_pct_rev" sort={peerSort} onToggle={(k) => setPeerSort((p) => toggleSort(p, k, 'asc'))} align="right" className="py-2 px-2" />
+                    <SortableTh label="Gross Mgn" sortKey="gross_margin_pct" sort={peerSort} onToggle={(k) => setPeerSort((p) => toggleSort(p, k, 'desc'))} align="right" className="py-2 px-2" />
+                    <SortableTh label="Op Mgn" sortKey="op_margin_pct" sort={peerSort} onToggle={(k) => setPeerSort((p) => toggleSort(p, k, 'desc'))} align="right" className="py-2 px-2" />
+                    <SortableTh label="Rev YoY" sortKey="revenue_growth_pct" sort={peerSort} onToggle={(k) => setPeerSort((p) => toggleSort(p, k, 'desc'))} align="right" className="py-2 px-2" />
+                    <SortableTh label="Fwd P/E" sortKey="forward_pe" sort={peerSort} onToggle={(k) => setPeerSort((p) => toggleSort(p, k, 'asc'))} align="right" className="py-2 pl-2" />
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[var(--border-subtle)] font-mono-num">
+                  <tr className="bg-[var(--accent-gold-soft)]/50 font-semibold">
+                    <td className="py-2 font-sans text-[var(--ink-primary)]">{data.symbol} (Target)</td>
+                    <td className="py-2 px-2 text-right">{fmtPct(moat.company_cogs_pct, false)}</td>
+                    <td className="py-2 px-2 text-right">{fmtPct(moat.company_gross_margin_pct, false)}</td>
+                    <td className={`py-2 px-2 text-right ${clsTone(moat.company_op_margin_pct)}`}>{fmtPct(moat.company_op_margin_pct)}</td>
+                    <td className={`py-2 px-2 text-right ${clsTone(moat.company_rev_growth_pct)}`}>{fmtPct(moat.company_rev_growth_pct)}</td>
+                    <td className="py-2 pl-2 text-right">{moat.company_forward_pe ? `${moat.company_forward_pe}x` : '—'}</td>
+                  </tr>
+                  {filteredPeers.map((p) => (
+                    <tr key={p.symbol}>
+                      <td className="py-2 font-sans"><strong className="font-mono-num">{p.symbol}</strong> <span className="text-[var(--ink-muted)] hidden sm:inline">{p.name}</span></td>
+                      <td className="py-2 px-2 text-right">{fmtPct(p.cogs_pct_rev, false)}</td>
+                      <td className="py-2 px-2 text-right">{fmtPct(p.gross_margin_pct, false)}</td>
+                      <td className={`py-2 px-2 text-right ${clsTone(p.op_margin_pct)}`}>{fmtPct(p.op_margin_pct)}</td>
+                      <td className={`py-2 px-2 text-right ${clsTone(p.revenue_growth_pct)}`}>{fmtPct(p.revenue_growth_pct)}</td>
+                      <td className="py-2 pl-2 text-right text-[var(--ink-muted)]">{p.forward_pe ? `${p.forward_pe}x` : '—'}</td>
+                    </tr>
+                  ))}
+                  <tr className="text-[var(--ink-muted)] italic">
+                    <td className="py-2 font-sans">Peer Median</td>
+                    <td className="py-2 px-2 text-right">{fmtPct(moat.peer_median_cogs_pct, false)}</td>
+                    <td className="py-2 px-2 text-right">{fmtPct(moat.peer_median_gross_margin_pct, false)}</td>
+                    <td className="py-2 px-2 text-right">{fmtPct(moat.peer_median_op_margin_pct)}</td>
+                    <td className="py-2 px-2 text-right">{fmtPct(moat.peer_median_rev_growth_pct)}</td>
+                    <td className="py-2 pl-2 text-right">{moat.peer_median_forward_pe ? `${moat.peer_median_forward_pe}x` : '—'}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </>
+        )}
       </div>
 
       {/* Balance Sheet, Solvency & Forensic Accounting */}
