@@ -16,6 +16,7 @@ from app.models import sanitize_json
 from app.services.analytics import analyze_ticker
 from app.services.auth import decrypt_secret, encrypt_secret, init_auth_db
 from app.services.market_data import search_tickers
+from app.services.politicians import fetch_politician_trades, fetch_recent_congress_trades
 from app.services.portfolio import init_portfolio_db
 from app.services.schwab import init_schwab_db
 
@@ -84,6 +85,44 @@ def test_analyze_net_v3_all_modules():
     for dec in bt["horizons"]["60"]["decisions"]:
         if dec["filed_used"]:
             assert dec["filed_used"] <= dec["date"]
+
+    # Politician / Reddit radar payload attached
+    assert "politicians" in res
+    assert isinstance(res["politicians"]["spots"], list)
+    assert len(res["politicians"]["spots"]) >= 5
+
+
+def test_politician_trades_and_community_radar():
+    nvda = fetch_politician_trades("NVDA", company_name="NVIDIA", force_refresh=True)
+    _assert_no_nan_inf(nvda)
+    json.dumps(nvda, allow_nan=False)
+    print(
+        "NVDA politicians:",
+        nvda["available"],
+        nvda["signal"],
+        "12m B/S:",
+        nvda["recent_12m_buys"],
+        "/",
+        nvda["recent_12m_sells"],
+        "txs:",
+        len(nvda["transactions"]),
+        "reddit rank:",
+        nvda["reddit_buzz"].get("rank"),
+    )
+    assert nvda["available"] is True
+    assert len(nvda["transactions"]) > 0
+    first = nvda["transactions"][0]
+    assert first["party"] in ("D", "R", "I")
+    assert first["tx_type"] in ("buy", "sell", "other")
+    assert first["filing_url"]
+    assert len(nvda["spots"]) >= 5
+    assert "reddit_buzz" in nvda
+
+    recent = fetch_recent_congress_trades(limit=10, force_refresh=True)
+    _assert_no_nan_inf(recent)
+    print("Recent congress trades count:", len(recent["trades"]))
+    assert recent["available"] is True
+    assert len(recent["trades"]) > 0
 
 
 def test_auth_isolation_and_3_account_schwab_csv():

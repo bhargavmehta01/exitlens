@@ -227,7 +227,14 @@ export function App() {
             )}
 
             {tab === 'business' && <BusinessModelSection data={data} dark={dark} onAskMetric={openAskForMetric} />}
-            {tab === 'earnings' && <EarningsBacklogSection data={data} dark={dark} onAskMetric={openAskForMetric} />}
+            {tab === 'earnings' && (
+              <EarningsBacklogSection
+                data={data}
+                dark={dark}
+                onAskMetric={openAskForMetric}
+                onSelectTicker={(sym) => loadTicker(sym)}
+              />
+            )}
             {tab === 'macro' && (
               <div className="space-y-8">
                 <MacroImpactSection data={data} dark={dark} />

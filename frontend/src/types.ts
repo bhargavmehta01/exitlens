@@ -534,6 +534,7 @@ export interface AnalysisResponse {
     unique_sellers_180d: number;
     transactions: InsiderTx[];
   };
+  politicians?: PoliticianData;
   backtest: {
     available: boolean;
     reason?: string;
@@ -691,4 +692,93 @@ export interface AnalysisResponse {
   news_sentiment?: { score_100: number; label: 'Bullish' | 'Neutral' | 'Bearish'; positive_count: number; negative_count: number; neutral_count: number };
   seasonality: { month: string; avg_return_pct: number; win_rate_pct: number; samples: number }[];
   disclaimer: string;
+}
+
+export interface PoliticianTrade {
+  tx_id: number | null;
+  ticker: string;
+  issuer_name: string;
+  tx_date: string | null;
+  filing_date: string | null;
+  reporting_gap_days: number | null;
+  late_filing: boolean;
+  politician: string;
+  party: 'D' | 'R' | 'I' | string;
+  chamber: 'House' | 'Senate' | string;
+  state: string;
+  tx_type: 'buy' | 'sell' | string;
+  owner: string;
+  asset_type: string;
+  price: number | null;
+  value_usd: number | null;
+  size_label: string;
+  committees: string[];
+  filing_url: string | null;
+  labels: string[];
+}
+
+export interface PoliticianNewsItem {
+  title: string;
+  source: string;
+  date: string | null;
+  url: string;
+}
+
+export interface CommunitySpot {
+  label: string;
+  category: string;
+  url: string;
+}
+
+export interface RedditBuzz {
+  available: boolean;
+  in_top_300: boolean;
+  rank: number | null;
+  rank_24h_ago: number | null;
+  rank_change_24h: number | null;
+  mentions: number;
+  mentions_24h_ago: number | null;
+  mentions_change_24h: number | null;
+  upvotes: number;
+  source: string;
+}
+
+export interface PoliticianData {
+  available: boolean;
+  source: string;
+  signal: 'bipartisan_buying' | 'bipartisan_selling' | 'net_buying' | 'net_selling' | 'mixed' | 'neutral';
+  summary: string;
+  recent_12m_buys: number;
+  recent_12m_sells: number;
+  recent_12m_buy_usd: number;
+  recent_12m_sell_usd: number;
+  unique_buyers_12m: number;
+  unique_sellers_12m: number;
+  dem_buys_12m: number;
+  dem_sells_12m: number;
+  rep_buys_12m: number;
+  rep_sells_12m: number;
+  bipartisan_buying: boolean;
+  bipartisan_selling: boolean;
+  late_filings_12m: number;
+  avg_reporting_gap_days: number | null;
+  issuer_stats: {
+    count_politicians: number | null;
+    count_trades: number | null;
+    volume_usd: number | null;
+    date_first_traded: string | null;
+    date_last_traded: string | null;
+  } | null;
+  capitol_trades_url: string;
+  transactions: PoliticianTrade[];
+  reddit_buzz: RedditBuzz;
+  congress_news: PoliticianNewsItem[];
+  spots: CommunitySpot[];
+}
+
+export interface RecentCongressResponse {
+  available: boolean;
+  source: string;
+  updated_at: string;
+  trades: PoliticianTrade[];
 }

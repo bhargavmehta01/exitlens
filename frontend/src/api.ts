@@ -1,4 +1,4 @@
-import type { AnalysisResponse, AuthUser, CompareItem, PortfolioDashboard, SchwabStatus, SearchResult } from './types';
+import type { AnalysisResponse, AuthUser, CompareItem, PortfolioDashboard, RecentCongressResponse, SchwabStatus, SearchResult } from './types';
 
 export async function searchStocks(query: string): Promise<SearchResult[]> {
   const q = query.trim();
@@ -30,6 +30,12 @@ export async function compareStocks(symbols: string[]): Promise<CompareItem[]> {
   if (!res.ok) return [];
   const data = await res.json();
   return data.items ?? [];
+}
+
+export async function fetchRecentCongressTrades(limit = 25, refresh = false): Promise<RecentCongressResponse> {
+  const res = await fetch(`/api/politicians/recent?limit=${limit}&refresh=${refresh ? 'true' : 'false'}`);
+  if (!res.ok) throw new Error('Failed to load recent Congress trades');
+  return res.json();
 }
 
 // --- Private Auth ---

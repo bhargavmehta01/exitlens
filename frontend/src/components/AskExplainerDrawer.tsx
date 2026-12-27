@@ -71,6 +71,15 @@ function answerQuestion(qRaw: string, data: AnalysisResponse | null, metricId?: 
   if (metricId === 'form4_insiders' || /insider|form 4|ceo|cfo/.test(q)) {
     return `Form 4 open-market status for ${s}: **${data.insiders.signal.replace('_', ' ')}**.\n${data.insiders.summary}\nNote: RSU grants and tax withholdings are filtered out—only real open-market buys (P) and sales (S) appear.`;
   }
+  if (metricId === 'politician_trades' || metricId === 'reddit_buzz' || /congress|politician|pelosi|senator|lawmaker|reddit|wsb|unusual whales|capitol/.test(q)) {
+    const p = data.politicians;
+    if (!p) return `Congressional trading and Reddit buzz data were not loaded for ${s}.`;
+    const rb = p.reddit_buzz;
+    const redditLine = rb.in_top_300
+      ? `Reddit Top-300 Rank: **#${rb.rank}** (${rb.mentions} mentions in 24h, ${rb.upvotes} upvotes${rb.rank_change_24h !== null ? `, ${rb.rank_change_24h >= 0 ? '+' : ''}${rb.rank_change_24h} rank vs yesterday` : ''}).`
+      : `Reddit Buzz: currently outside the ApeWisdom Top 300 trending tickers (quiet retail chatter).`;
+    return `**US Congress & Community Radar for ${s}**\n• Signal: **${p.signal.replace('_', ' ')}**\n• 12M Disclosures: **${p.recent_12m_buys} buys** (${fmtMoney(p.recent_12m_buy_usd, 0)} est.) vs **${p.recent_12m_sells} sells** (${fmtMoney(p.recent_12m_sell_usd, 0)} est.)\n• Party split: D ${p.dem_buys_12m}B/${p.dem_sells_12m}S · R ${p.rep_buys_12m}B/${p.rep_sells_12m}S${p.avg_reporting_gap_days !== null ? ` · Avg lag ${p.avg_reporting_gap_days}d` : ''}\n• ${redditLine}\n\n${p.summary}`;
+  }
   if (metricId === 'effr_regime' || metricId === 'ols_beta_10y' || metricId === 'ols_beta_cpi' || /macro|fed|cpi|inflation|yield/.test(q)) {
     const rr = data.macro_analysis.rate_regimes || [];
     const lines = rr.map((r) => `• ${r.regime}: ${r.months} mo · med ${fmtPct(r.median_monthly_pct)} · vs S&P ${fmtPct(r.vs_spx_median_pct)}`).join('\n');
@@ -125,6 +134,7 @@ export const AskExplainerDrawer: React.FC<Props> = ({ open, initialMetricId, dat
     'Explain the order book / RPO',
     'How accurate was the backtest?',
     'Explain the 90-day Monte Carlo cone',
+    'Are politicians or Reddit trading this?',
   ];
 
   return (

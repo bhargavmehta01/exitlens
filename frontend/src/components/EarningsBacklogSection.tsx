@@ -1,7 +1,21 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import type * as echarts from 'echarts';
-import { Activity, AlertCircle, CheckCircle2, ExternalLink, Layers, Newspaper, ShieldAlert } from 'lucide-react';
-import type { AnalysisResponse } from '../types';
+import {
+  Activity,
+  AlertCircle,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  ExternalLink,
+  Flame,
+  Landmark,
+  Layers,
+  MessageSquare,
+  Newspaper,
+  ShieldAlert,
+} from 'lucide-react';
+import { fetchRecentCongressTrades } from '../api';
+import type { AnalysisResponse, PoliticianTrade } from '../types';
 import { EChartBox } from './EChartBox';
 import { InfoTip } from './InfoTip';
 import { clsTone, fmtMoney, fmtPct, fmtPrice } from '../utils/format';
@@ -10,12 +24,46 @@ interface Props {
   data: AnalysisResponse;
   dark: boolean;
   onAskMetric?: (id: string) => void;
+  onSelectTicker?: (symbol: string) => void;
 }
 
-export const EarningsBacklogSection: React.FC<Props> = ({ data, dark, onAskMetric }) => {
-  const { earnings_playbook: ep, unclaimed_revenue: ur, insiders, anomalies, news, news_sentiment } = data;
+type CongressFilter = 'all' | 'buy' | 'sell' | 'D' | 'R';
+
+export const EarningsBacklogSection: React.FC<Props> = ({ data, dark, onAskMetric, onSelectTicker }) => {
+  const { earnings_playbook: ep, unclaimed_revenue: ur, insiders, anomalies, news, news_sentiment, politicians } = data;
   const textColor = dark ? '#94a3b8' : '#64748b';
   const gridColor = dark ? 'rgba(148,163,184,0.12)' : 'rgba(30,41,59,0.08)';
+  const [polFilter, setPolFilter] = useState<CongressFilter>('all');
+  const [showAllMarket, setShowAllMarket] = useState(false);
+  const [allMarketLoading, setAllMarketLoading] = useState(false);
+  const [allMarketTrades, setAllMarketTrades] = useState<PoliticianTrade[] | null>(null);
+  const [allMarketError, setAllMarketError] = useState<string | null>(null);
+
+  const toggleAllMarket = async () => {
+    const next = !showAllMarket;
+    setShowAllMarket(next);
+    if (next && !allMarketTrades && !allMarketLoading) {
+      setAllMarketLoading(true);
+      setAllMarketError(null);
+      try {
+        const res = await fetchRecentCongressTrades(20);
+        setAllMarketTrades(res.trades || []);
+      } catch (e) {
+        setAllMarketError(e instanceof Error ? e.message : 'Unable to load latest filings.');
+      } finally {
+        setAllMarketLoading(false);
+      }
+    }
+  };
+
+  const filteredPolTrades = useMemo(() => {
+    const list = politicians?.transactions || [];
+    if (polFilter === 'buy') return list.filter((t) => t.tx_type === 'buy');
+    if (polFilter === 'sell') return list.filter((t) => t.tx_type === 'sell');
+    if (polFilter === 'D') return list.filter((t) => t.party === 'D');
+    if (polFilter === 'R') return list.filter((t) => t.party === 'R');
+    return list;
+  }, [politicians?.transactions, polFilter]);
 
   const backlogChartOption = useMemo<echarts.EChartsOption>(() => {
     const rows = ur.series || [];
@@ -204,6 +252,367 @@ export const EarningsBacklogSection: React.FC<Props> = ({ data, dark, onAskMetri
           </div>
         </div>
       </div>
+
+      {/* Row 3: Capitol Hill (US Congress) Trading & Reddit/Community Radar */}
+      {politicians && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+          <div className="lg:col-span-7 card-surface p-5 sm:p-6 space-y-3">
+            <div className="flex items-start justify-between flex-wrap gap-2">
+              <div>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <Landmark className="w-4 h-4 text-[var(--accent-gold)]" />
+                  <h3 className="font-serif-display text-2xl text-[var(--ink-primary)]">
+                    US Congress &amp; Politician Trades
+                    <InfoTip id="politician_trades" symbol={data.symbol} onAsk={onAskMetric} />
+                  </h3>
+                </div>
+                <p className="text-xs text-[var(--ink-muted)] mt-0.5">{politicians.summary}</p>
+              </div>
+              <div className="flex items-center gap-2 flex-wrap">
+                <span
+                  className={`px-2.5 py-1 rounded-full text-xs font-semibold border capitalize ${
+                    politicians.signal.includes('buying')
+                      ? 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 border-emerald-500/35'
+                      : politicians.signal.includes('selling')
+                        ? 'bg-rose-500/12 text-rose-700 dark:text-rose-300 border-rose-500/35'
+                        : 'bg-[var(--bg-subtle)] text-[var(--ink-muted)] border-[var(--border-subtle)]'
+                  }`}
+                >
+                  {politicians.signal.replace('_', ' ')}
+                </span>
+                <button
+                  type="button"
+                  onClick={toggleAllMarket}
+                  className="px-2.5 py-1 rounded-full text-[11px] font-medium border border-[var(--border-subtle)] bg-[var(--bg-subtle)] text-[var(--ink-primary)] hover:border-[var(--accent-gold)]/60 inline-flex items-center gap-1 cursor-pointer transition"
+                >
+                  Latest All-Market
+                  {showAllMarket ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+                </button>
+              </div>
+            </div>
+
+            {showAllMarket && (
+              <div className="subtle-surface p-3 space-y-2 border border-[var(--accent-gold)]/30">
+                <div className="flex items-center justify-between text-[11px]">
+                  <span className="font-semibold text-[var(--ink-primary)]">Latest Disclosed Trades Across All Stocks</span>
+                  <span className="text-[var(--ink-muted)]">Click any ticker to analyze</span>
+                </div>
+                {allMarketLoading && <div className="text-xs text-[var(--ink-muted)] py-2">Loading recent STOCK Act disclosures…</div>}
+                {allMarketError && <div className="text-xs text-rose-500 py-1">{allMarketError}</div>}
+                {!allMarketLoading && !allMarketError && allMarketTrades && (
+                  <div className="max-h-52 overflow-y-auto divide-y divide-[var(--border-subtle)] text-xs">
+                    {allMarketTrades.map((t, i) => (
+                      <div key={t.tx_id ?? i} className="py-1.5 flex items-center justify-between gap-2">
+                        <div className="min-w-0 flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => onSelectTicker?.(t.ticker)}
+                            className="font-mono-num font-semibold text-[var(--accent-gold)] hover:underline cursor-pointer shrink-0"
+                          >
+                            {t.ticker}
+                          </button>
+                          <span className="truncate text-[var(--ink-primary)]">{t.politician}</span>
+                          <span
+                            className={`px-1.5 py-0.2 rounded text-[9px] font-bold shrink-0 ${
+                              t.party === 'D'
+                                ? 'bg-sky-500/15 text-sky-700 dark:text-sky-300'
+                                : t.party === 'R'
+                                  ? 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
+                                  : 'bg-[var(--bg-card)] text-[var(--ink-muted)]'
+                            }`}
+                          >
+                            {t.party}-{t.state}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0 font-mono-num text-[11px]">
+                          <span className={`font-semibold uppercase ${t.tx_type === 'buy' ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>
+                            {t.tx_type}
+                          </span>
+                          <span className="text-[var(--ink-primary)]">{t.size_label}</span>
+                          <span className="text-[var(--ink-muted)] text-[10px] hidden sm:inline">{t.tx_date}</span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs font-mono-num">
+              <Pill
+                label="12M Buys / Sells"
+                value={`${politicians.recent_12m_buys} / ${politicians.recent_12m_sells}`}
+                sub={`${politicians.unique_buyers_12m}B · ${politicians.unique_sellers_12m}S members`}
+              />
+              <Pill
+                label="12M Est. Volume"
+                value={fmtMoney(politicians.recent_12m_buy_usd, 0)}
+                sub={`vs ${fmtMoney(politicians.recent_12m_sell_usd, 0)} sold`}
+              />
+              <Pill
+                label="Party Split (12M)"
+                value={`D ${politicians.dem_buys_12m}/${politicians.dem_sells_12m} · R ${politicians.rep_buys_12m}/${politicians.rep_sells_12m}`}
+                sub={politicians.bipartisan_buying ? 'Bipartisan Buying' : politicians.bipartisan_selling ? 'Bipartisan Selling' : 'B/S count'}
+                tone={politicians.bipartisan_buying ? 'text-emerald-600 dark:text-emerald-400' : politicians.bipartisan_selling ? 'text-rose-600 dark:text-rose-400' : undefined}
+              />
+              <Pill
+                label="Avg Filing Lag"
+                value={politicians.avg_reporting_gap_days !== null ? `${politicians.avg_reporting_gap_days.toFixed(0)}d` : '—'}
+                sub={politicians.late_filings_12m > 0 ? `${politicians.late_filings_12m} late (>45d)` : 'On-time'}
+                tone={politicians.late_filings_12m > 0 ? 'text-amber-600 dark:text-amber-400' : undefined}
+              />
+            </div>
+
+            <div className="flex items-center justify-between flex-wrap gap-2">
+              <div className="inline-flex rounded-lg bg-[var(--bg-subtle)] p-0.5 border border-[var(--border-subtle)] text-[11px]">
+                {([
+                  ['all', 'All'],
+                  ['buy', 'Buys'],
+                  ['sell', 'Sells'],
+                  ['D', 'Dem'],
+                  ['R', 'Rep'],
+                ] as [CongressFilter, string][]).map(([key, label]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => setPolFilter(key)}
+                    className={`px-2.5 py-1 rounded-md cursor-pointer transition ${
+                      polFilter === key
+                        ? 'bg-[var(--bg-card)] text-[var(--ink-primary)] font-semibold shadow-sm'
+                        : 'text-[var(--ink-muted)] hover:text-[var(--ink-primary)]'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              {politicians.issuer_stats?.count_trades ? (
+                <span className="text-[10px] font-mono-num text-[var(--ink-muted)]">
+                  All-time: {politicians.issuer_stats.count_trades} trades · {politicians.issuer_stats.count_politicians} members
+                </span>
+              ) : null}
+            </div>
+
+            {filteredPolTrades.length > 0 ? (
+              <div className="overflow-x-auto max-h-80 overflow-y-auto">
+                <table className="w-full text-xs">
+                  <thead className="sticky top-0 bg-[var(--bg-card)] z-10">
+                    <tr className="text-[10px] uppercase tracking-wider text-[var(--ink-muted)] border-b border-[var(--border-subtle)]">
+                      <th className="text-left py-2">Trade Date</th>
+                      <th className="text-left py-2 px-2">Member / Committees</th>
+                      <th className="text-center py-2 px-2">Action</th>
+                      <th className="text-right py-2 px-2">Est. Bracket</th>
+                      <th className="text-right py-2 pl-2">PTR</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[var(--border-subtle)] font-mono-num">
+                    {filteredPolTrades.map((tx, idx) => (
+                      <tr key={tx.tx_id ?? idx}>
+                        <td className="py-2 whitespace-nowrap">
+                          <div className="text-[var(--ink-primary)]">{tx.tx_date || '—'}</div>
+                          <div className="text-[10px] flex items-center gap-1">
+                            <span className="text-[var(--ink-muted)]">
+                              {tx.reporting_gap_days !== null ? `+${tx.reporting_gap_days}d` : '—'}
+                            </span>
+                            {tx.late_filing && (
+                              <span className="px-1 rounded bg-amber-500/20 text-amber-700 dark:text-amber-300 font-semibold text-[9px]">
+                                LATE
+                              </span>
+                            )}
+                          </div>
+                        </td>
+                        <td className="py-2 px-2 font-sans">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="font-medium text-[var(--ink-primary)]">{tx.politician}</span>
+                            <span
+                              className={`px-1.5 py-0.2 rounded text-[9px] font-bold ${
+                                tx.party === 'D'
+                                  ? 'bg-sky-500/15 text-sky-700 dark:text-sky-300'
+                                  : tx.party === 'R'
+                                    ? 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
+                                    : 'bg-[var(--bg-subtle)] text-[var(--ink-muted)]'
+                              }`}
+                            >
+                              {tx.party}
+                            </span>
+                            <span className="text-[10px] text-[var(--ink-muted)]">
+                              {tx.chamber} · {tx.state}
+                            </span>
+                          </div>
+                          {tx.committees.length > 0 && (
+                            <div className="flex items-center gap-1 flex-wrap mt-0.5">
+                              {tx.committees.map((c, ci) => (
+                                <span
+                                  key={ci}
+                                  className="px-1.5 py-0.2 rounded bg-[var(--bg-subtle)] text-[9px] text-[var(--ink-muted)] border border-[var(--border-subtle)] truncate max-w-[190px]"
+                                >
+                                  {c}
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                        </td>
+                        <td className="py-2 px-2 text-center whitespace-nowrap">
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-semibold uppercase ${
+                              tx.tx_type === 'buy'
+                                ? 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
+                                : tx.tx_type === 'sell'
+                                  ? 'bg-rose-500/12 text-rose-700 dark:text-rose-300'
+                                  : 'bg-[var(--bg-subtle)] text-[var(--ink-muted)]'
+                            }`}
+                          >
+                            {tx.tx_type}
+                          </span>
+                          <div className="text-[9px] text-[var(--ink-muted)] font-sans mt-0.5">{tx.owner}</div>
+                        </td>
+                        <td className="py-2 px-2 text-right whitespace-nowrap font-semibold text-[var(--ink-primary)]">
+                          {tx.size_label}
+                        </td>
+                        <td className="py-2 pl-2 text-right whitespace-nowrap">
+                          {tx.filing_url ? (
+                            <a
+                              href={tx.filing_url}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex items-center gap-0.5 text-[10px] text-[var(--accent-gold)] hover:underline font-sans font-semibold"
+                            >
+                              PDF <ExternalLink className="w-3 h-3" />
+                            </a>
+                          ) : (
+                            <span className="text-[var(--ink-muted)]">—</span>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <div className="text-xs text-[var(--ink-muted)] py-6">
+                No matching US Congress STOCK Act trades found for {data.symbol} under this filter.
+              </div>
+            )}
+          </div>
+
+          <div className="lg:col-span-5 card-surface p-5 sm:p-6 space-y-4">
+            <div className="flex items-center gap-2">
+              <Flame className="w-4 h-4 text-orange-500" />
+              <h3 className="font-serif-display text-2xl text-[var(--ink-primary)]">
+                Reddit &amp; Community Radar
+                <InfoTip id="reddit_buzz" symbol={data.symbol} onAsk={onAskMetric} />
+              </h3>
+            </div>
+
+            {/* ApeWisdom Reddit Buzz Box */}
+            <div className="subtle-surface p-3.5 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--ink-muted)] inline-flex items-center gap-1">
+                  <MessageSquare className="w-3.5 h-3.5 text-orange-500" /> Reddit Ticker Buzz (ApeWisdom)
+                </span>
+                {politicians.reddit_buzz.in_top_300 && (
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-orange-500/15 text-orange-700 dark:text-orange-300 font-mono-num">
+                    Trending Top 300
+                  </span>
+                )}
+              </div>
+              {politicians.reddit_buzz.in_top_300 ? (
+                <div className="grid grid-cols-3 gap-2 font-mono-num text-xs">
+                  <div>
+                    <div className="text-[10px] text-[var(--ink-muted)] font-sans">Rank</div>
+                    <div className="text-base font-semibold text-[var(--ink-primary)]">
+                      #{politicians.reddit_buzz.rank}
+                    </div>
+                    {politicians.reddit_buzz.rank_change_24h !== null && (
+                      <div className={`text-[10px] ${politicians.reddit_buzz.rank_change_24h >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>
+                        {politicians.reddit_buzz.rank_change_24h >= 0 ? `↑${politicians.reddit_buzz.rank_change_24h}` : `↓${Math.abs(politicians.reddit_buzz.rank_change_24h)}`} 24h
+                      </div>
+                    )}
+                  </div>
+                  <div>
+                    <div className="text-[10px] text-[var(--ink-muted)] font-sans">Mentions (24h)</div>
+                    <div className="text-base font-semibold text-[var(--ink-primary)]">
+                      {politicians.reddit_buzz.mentions}
+                    </div>
+                    {politicians.reddit_buzz.mentions_change_24h !== null && (
+                      <div className={`text-[10px] ${politicians.reddit_buzz.mentions_change_24h >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-[var(--ink-muted)]'}`}>
+                        {politicians.reddit_buzz.mentions_change_24h >= 0 ? '+' : ''}{politicians.reddit_buzz.mentions_change_24h} vs prior
+                      </div>
+                    )}
+                  </div>
+                  <div>
+                    <div className="text-[10px] text-[var(--ink-muted)] font-sans">Upvotes</div>
+                    <div className="text-base font-semibold text-[var(--ink-primary)]">
+                      {politicians.reddit_buzz.upvotes}
+                    </div>
+                    <div className="text-[10px] text-[var(--ink-muted)]">24h total</div>
+                  </div>
+                </div>
+              ) : (
+                <div className="text-xs text-[var(--ink-muted)]">
+                  Outside Reddit Top 300 trending tickers right now — relatively quiet retail crowd attention.
+                </div>
+              )}
+              <div className="text-[10px] text-[var(--ink-muted)] leading-snug">{politicians.reddit_buzz.source}</div>
+            </div>
+
+            {/* 1-Click Community & Tracker Spots */}
+            <div className="space-y-1.5">
+              <div className="text-[10px] uppercase tracking-wider text-[var(--ink-muted)] font-semibold">
+                1-Click Reddit &amp; Politician Trackers ({data.symbol})
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {politicians.spots.map((spot) => (
+                  <a
+                    key={spot.label}
+                    href={spot.url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className={`px-2.5 py-1 rounded-full text-[11px] font-medium border inline-flex items-center gap-1 transition hover:scale-[1.02] ${
+                      spot.category === 'Reddit'
+                        ? 'bg-orange-500/10 border-orange-500/30 text-orange-700 dark:text-orange-300 hover:bg-orange-500/20'
+                        : 'bg-[var(--accent-gold-soft)] border-[var(--accent-gold)]/35 text-[var(--ink-primary)] hover:border-[var(--accent-gold)]'
+                    }`}
+                  >
+                    {spot.label}
+                    <ExternalLink className="w-2.5 h-2.5 opacity-70" />
+                  </a>
+                ))}
+              </div>
+            </div>
+
+            {/* Congress & Lawmaker News */}
+            <div className="space-y-2">
+              <div className="text-[10px] uppercase tracking-wider text-[var(--ink-muted)] font-semibold">
+                Congress &amp; Lawmaker Headlines
+              </div>
+              {politicians.congress_news.length > 0 ? (
+                <div className="space-y-1.5 max-h-52 overflow-y-auto">
+                  {politicians.congress_news.slice(0, 5).map((item, idx) => (
+                    <a
+                      key={idx}
+                      href={item.url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="subtle-surface px-3 py-2 hover:border-[var(--accent-gold)]/50 transition flex items-start justify-between gap-2 text-xs"
+                    >
+                      <div className="min-w-0">
+                        <div className="font-medium text-[var(--ink-primary)] leading-snug">{item.title}</div>
+                        <div className="text-[10px] text-[var(--ink-muted)] font-mono-num mt-0.5">
+                          {item.source}{item.date ? ` · ${item.date}` : ''}
+                        </div>
+                      </div>
+                      <ExternalLink className="w-3 h-3 shrink-0 opacity-40 mt-0.5" />
+                    </a>
+                  ))}
+                </div>
+              ) : (
+                <div className="text-xs text-[var(--ink-muted)]">No recent lawmaker trade headlines found for {data.symbol}.</div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* News with Financial Sentiment Scoring */}
       <div className="card-surface p-5 sm:p-6">

@@ -28,6 +28,7 @@ export const PriceEventsChart: React.FC<Props> = ({ data, dark }) => {
   const [showEarnings, setShowEarnings] = useState(true);
   const [showAnomalies, setShowAnomalies] = useState(true);
   const [showInsiders, setShowInsiders] = useState(true);
+  const [showCongress, setShowCongress] = useState(true);
 
   const option = useMemo<echarts.EChartsOption>(() => {
     const sliceMap: Record<RangeKey, number> = { '6M': 126, '1Y': 252, '3Y': 756, '5Y': 1400 };
@@ -109,6 +110,26 @@ export const PriceEventsChart: React.FC<Props> = ({ data, dark }) => {
           .filter(Boolean)
       : [];
 
+    const congressPins = showCongress && data.politicians?.available
+      ? (data.politicians.transactions || [])
+          .filter((tx) => tx.tx_date && (tx.tx_type === 'buy' || tx.tx_type === 'sell') && tx.tx_date >= startDate && tx.tx_date <= endDate)
+          .map((tx) => {
+            const xDate = tx.tx_date ? findClosestDate(tx.tx_date) : null;
+            if (!xDate || xDate > endDate) return null;
+            return {
+              value: [xDate, priceByDate.get(xDate) || tx.price],
+              pol: tx,
+              symbol: 'rect',
+              itemStyle: {
+                color: tx.tx_type === 'buy' ? '#10b981' : '#f43f5e',
+                borderColor: '#6366f1',
+                borderWidth: 1.4,
+              },
+            };
+          })
+          .filter(Boolean)
+      : [];
+
     const markLineData = showMilestones
       ? data.price_chart.milestones
           .filter((m) => m.date >= startDate && m.date <= endDate)
@@ -175,6 +196,9 @@ export const PriceEventsChart: React.FC<Props> = ({ data, dark }) => {
     if (showInsiders && insiderPins.length) {
       series.push({ name: 'Form 4 Insiders', type: 'scatter', data: insiderPins as never, symbolSize: 10, z: 12 });
     }
+    if (showCongress && congressPins.length) {
+      series.push({ name: 'Congress Trades', type: 'scatter', data: congressPins as never, symbolSize: 9, z: 13 });
+    }
 
     return {
       backgroundColor: 'transparent',
@@ -197,6 +221,12 @@ export const PriceEventsChart: React.FC<Props> = ({ data, dark }) => {
             } else if (item.seriesName === 'Form 4 Insiders') {
               const tx = (item.data as { tx?: AnalysisResponse['insiders']['transactions'][0] }).tx;
               if (tx) html += `<div style="margin-top:4px;color:${tx.code === 'P' ? '#22c55e' : '#ef4444'}"><b>Form 4 ${tx.type}</b>: ${tx.owner} ($${(tx.value_usd / 1e3).toFixed(0)}K)</div>`;
+            } else if (item.seriesName === 'Congress Trades') {
+              const pol = (item.data as { pol?: NonNullable<AnalysisResponse['politicians']>['transactions'][0] }).pol;
+              if (pol) {
+                const lag = pol.reporting_gap_days !== null ? ` · Lag ${pol.reporting_gap_days}d` : '';
+                html += `<div style="margin-top:4px;color:${pol.tx_type === 'buy' ? '#10b981' : '#f43f5e'}"><b>Congress ${pol.tx_type.toUpperCase()}</b>: ${pol.politician} (${pol.party}-${pol.state}) · ${pol.size_label}${lag}</div>`;
+              }
             } else if (typeof item.data === 'number') {
               const fmt = item.seriesName.includes('%') ? `${item.data.toFixed(2)}%` : item.seriesName === 'S&P 500' ? item.data.toLocaleString() : `$${item.data.toFixed(2)}`;
               html += `<div style="display:flex;justify-content:space-between;gap:12px"><span>${item.seriesName}</span><b style="font-family:JetBrains Mono">${fmt}</b></div>`;
@@ -218,7 +248,7 @@ export const PriceEventsChart: React.FC<Props> = ({ data, dark }) => {
       ],
       series,
     };
-  }, [data, dark, range, overlay, showSma, showAtr, showMilestones, showEarnings, showAnomalies, showInsiders]);
+  }, [data, dark, range, overlay, showSma, showAtr, showMilestones, showEarnings, showAnomalies, showInsiders, showCongress]);
 
   return (
     <section className="card-surface p-5 sm:p-6">
@@ -228,7 +258,7 @@ export const PriceEventsChart: React.FC<Props> = ({ data, dark }) => {
             Price Trajectory, Events, Anomalies &amp; Insiders
           </h2>
           <p className="text-xs text-[var(--ink-muted)] mt-0.5">
-            Dots = Earnings · Triangles = ML Volume Anomalies (surpriver) · Diamonds = Form 4 Open-Market Buys/Sells · Lines = Fed/CPI shifts
+            Dots = Earnings · Triangles = ML Volume Anomalies (surpriver) · Diamonds = Form 4 · Squares = Congress Trades · Lines = Fed/CPI shifts
           </p>
         </div>
 
@@ -248,6 +278,7 @@ export const PriceEventsChart: React.FC<Props> = ({ data, dark }) => {
           <Pill active={showEarnings} onClick={() => setShowEarnings((v) => !v)} label="Earnings" />
           <Pill active={showAnomalies} onClick={() => setShowAnomalies((v) => !v)} label="Anomalies" />
           <Pill active={showInsiders} onClick={() => setShowInsiders((v) => !v)} label="Insiders" />
+          <Pill active={showCongress} onClick={() => setShowCongress((v) => !v)} label="Congress" />
           <Pill active={showMilestones} onClick={() => setShowMilestones((v) => !v)} label="Fed/CPI" />
         </div>
       </div>

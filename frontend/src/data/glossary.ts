@@ -136,6 +136,22 @@ export const METRIC_GLOSSARY: Record<string, MetricHelp> = {
     why: 'Insiders sell for many reasons (taxes, diversification, 10b5-1 plans), but cluster buying happens when they think shares are cheap.',
     howToRead: 'Cluster Buying (≥2 buyers) is a strong constructive signal. Cluster Selling (≥3 sellers, $1M+, zero buys) warrants extra caution.',
   },
+  politician_trades: {
+    id: 'politician_trades',
+    term: 'US Congress & Politician Disclosures (STOCK Act)',
+    category: 'Order Book',
+    what: 'Periodic Transaction Reports (PTRs) filed by US House and Senate members (and spouses) disclosing stock buys and sells in dollar brackets via Capitol Trades.',
+    why: 'Lawmakers on relevant oversight committees may have policy context, and bipartisan clusters across both parties are stronger signals than single-member trades.',
+    howToRead: 'Always check the disclosure lag: members have up to 45 days to report (highlighted LATE if >45d). Treat as lagging context alongside core fundamentals.',
+  },
+  reddit_buzz: {
+    id: 'reddit_buzz',
+    term: 'Reddit Ticker Buzz (ApeWisdom)',
+    category: 'Order Book',
+    what: 'Live 24-hour ranking, mention counts, and upvotes across top investing subreddits (r/wallstreetbets, r/stocks, r/investing, r/options, r/StockMarket).',
+    why: 'Measures retail crowd attention and rapid shifts in sentiment—useful both for spotting momentum and flagging overcrowded euphoria.',
+    howToRead: 'Rising rank + surging mentions signals peak retail interest. Use as a crowd-heat gauge and pair with core valuation/risk metrics.',
+  },
   ml_anomalies: {
     id: 'ml_anomalies',
     term: 'ML Volume Anomalies (Isolation Forest)',

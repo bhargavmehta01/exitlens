@@ -25,6 +25,7 @@ backend/
       cache.py              # SQLite TTL cache
       macro.py              # NYFed EFFR, BLS CPI/Core CPI/Unemployment, Yahoo macro series
       market_data.py        # yfinance search, OHLCV, profile, earnings, news, peer pulse
+      politicians.py        # Capitol Trades STOCK Act PTRs, ApeWisdom Reddit buzz, Congress news RSS
       portfolio.py          # Multi-account CRUD, Schwab CSV parser, SLSQP Max-Sharpe optimizer
       schwab.py             # Multi-login Schwab OAuth2 flow and position sync
       sec_edgar.py          # SEC XBRL extraction, 10-Q/10-K excerpts & QoQ diff, Form 4 parser
@@ -41,7 +42,7 @@ frontend/
 
 ### API Surface (`backend/app/main.py`)
 
-- **Public**: `GET /api/health`, `GET /api/search`, `GET /api/macro`, `GET /api/analyze/{ticker}`, `GET /api/compare`
+- **Public**: `GET /api/health`, `GET /api/search`, `GET /api/macro`, `GET /api/analyze/{ticker}`, `GET /api/compare`, `GET /api/politicians/recent`
 - **Auth**: `GET /api/auth/me`, `POST /api/auth/register`, `POST /api/auth/login`, `POST /api/auth/logout`
 - **Private (require session cookie)**:
   - `/api/portfolio`, `/api/portfolio/position/{symbol}`, `/api/portfolio/import-csv`, `/api/portfolio/accounts`, `/api/portfolio/accounts/{account_id}`, `/api/portfolio/positions`, `/api/portfolio/positions/{position_id}`
@@ -86,6 +87,8 @@ Verify `GET /api/health` returns `{"status":"ok",...}` and `HEAD /` returns `200
 
 - **Do not use FRED (`fred.stlouisfed.org`)** — requests time out in restricted/cloud environments. Use NYFed EFFR (`_fetch_nyfed_effr`) and BLS Public API v1 (`_fetch_bls_series`, cached 12h to stay well below the 25 req/day unauthenticated cap).
 - **Do not call Yahoo `quoteSummary` with raw `urllib`/`httpx`** — it returns HTTP `429`. Always go through `yfinance` (`market_data.py`, `macro.py`).
+- **Do not call Reddit directly from the backend (`reddit.com/*.json` or `*.rss`)** — server-side requests return HTTP `403`/`429`. Use ApeWisdom (`apewisdom.io`, cached 1h) for live Reddit ticker buzz, Google News RSS (`news.google.com/rss/search`) for lawmaker headlines, and pre-filtered 1-click community links (`politicians.py`).
+- **Capitol Trades BFF**: Resolve tickers via `GET /issuers?search={SYM}&pageSize=20` with exact `issuerTicker` match before querying `GET /trades?issuer={id}&pageSize=100&sortBy=-txDate` (the bare `ticker=` query param is ignored).
 - **SEC EDGAR requires a contact-bearing `User-Agent`** — configure via `SEC_USER_AGENT` (e.g., `ExitLens/1.0 (you@example.com)`).
 - **SEC XBRL standalone quarters**: Flow facts must filter to `70 <= (end - start).days <= 115`, and Q4 must be derived as `FY - (Q1 + Q2 + Q3)`. Never `break` out of a XBRL tag priority loop early when a company switches GAAP tags mid-history (e.g., `InterestExpense` → `InterestExpenseNonoperating`); fill missing quarters across fallback tags.
 - **Form 4 XML URLs**: Strip XSLT stylesheet prefixes (e.g., `xslF345X05/`) via `primaryDocument.split("/")[-1]` and filter to open-market trades (`transactionCode in ("P", "S")`).
@@ -100,7 +103,7 @@ Verify `GET /api/health` returns `{"status":"ok",...}` and `HEAD /` returns `200
   - Lag macro observations by 1 month (`_latest_macro_before`).
   - Measure forward returns from the **next session's close** to prevent look-ahead bias.
 - **Root-anchor `.gitignore` and `rsync` excludes**: Always use `/data/` (with a leading slash), never bare `data/`, or `frontend/src/data/glossary.ts` will be silently ignored/excluded and break frontend builds.
-- **Cache keys**: When changing the response schema or computation logic for cached objects, bump the version suffix (e.g., `MACRO_CACHE_KEY = "macro_bundle_v2"`, `sec_data_v3_*`, `analysis_v4_*`, `peer_metric_v2_*`).
+- **Cache keys**: When changing the response schema or computation logic for cached objects, bump the version suffix (e.g., `MACRO_CACHE_KEY = "macro_bundle_v2"`, `sec_data_v3_*`, `analysis_v5_*`, `peer_metric_v2_*`, `politicians_v1_*`).
 - **HTTP methods on SPA fallback**: Keep `@app.api_route("/{full_path:path}", methods=["GET", "HEAD"])` so health/uptime probes using `HEAD /` succeed.
 
 ## 4. Quantitative & UX Conventions

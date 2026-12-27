@@ -11,6 +11,7 @@ from fastapi.responses import FileResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
+from app.models import sanitize_json
 from app.services.analytics import analyze_ticker
 from app.services.auth import (
     SESSION_COOKIE,
@@ -27,6 +28,7 @@ from app.services.auth import (
 from app.services.cache import get_cache
 from app.services.macro import MACRO_CACHE_KEY, get_macro_bundle
 from app.services.market_data import search_tickers
+from app.services.politicians import fetch_recent_congress_trades
 from app.services.portfolio import (
     create_manual_account,
     delete_account,
@@ -136,6 +138,11 @@ def macro(refresh: int = Query(0, ge=0, le=1)):
     except Exception as exc:
         logger.exception("Macro endpoint failed")
         raise HTTPException(status_code=502, detail=f"Failed to load macro data: {exc}")
+
+
+@app.get("/api/politicians/recent")
+def recent_politicians(limit: int = Query(25, ge=1, le=60), refresh: bool = Query(False)):
+    return sanitize_json(fetch_recent_congress_trades(limit=limit, force_refresh=refresh))
 
 
 @app.get("/api/analyze/{ticker}")

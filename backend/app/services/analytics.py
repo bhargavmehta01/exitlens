@@ -16,6 +16,7 @@ from app.services.backtest import run_point_in_time_backtest
 from app.services.cache import get_cache
 from app.services.macro import get_macro_bundle
 from app.services.market_data import fetch_peer_pulse, fetch_stock_market_data
+from app.services.politicians import fetch_politician_trades
 from app.services.sec_edgar import fetch_sec_financials
 
 ANALYSIS_TTL = 1800  # 30 minutes
@@ -1259,6 +1260,7 @@ def _compute_dual_timing_and_lenses(
     val_bands: dict[str, Any],
     rev_dcf: dict[str, Any],
     risk_profile: dict[str, Any],
+    politicians: dict[str, Any] | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any], list[dict[str, Any]], dict[str, Any]]:
     moat = business["competitive_moat"]
     ue = business["unit_economics"]
@@ -1391,6 +1393,12 @@ def _compute_dual_timing_and_lenses(
         ca_sell += 6; c_notes.append("Net Form 4 selling (verify 10b5-1).")
     if risk_profile.get("stress_downside_20d_pct") and risk_profile["stress_downside_20d_pct"] >= 18:
         ca_sell += 6; c_notes.append(f"20D 10th-pct downside stress: -{risk_profile['stress_downside_20d_pct']:.1f}%.")
+    if politicians:
+        pol_sig = politicians.get("signal")
+        if pol_sig == "bipartisan_buying":
+            ca_buy += 6; ca_sell -= 4; c_notes.append("Bipartisan US Congress buying disclosed (note STOCK Act filing lag).")
+        elif pol_sig == "bipartisan_selling":
+            ca_sell += 5; ca_buy -= 3; c_notes.append("Bipartisan US Congress selling disclosed (note STOCK Act filing lag).")
 
     def _lens(name: str, subtitle: str, b: float, s: float, notes: list[str]) -> dict[str, Any]:
         bc, sc = round(_clamp(b)), round(_clamp(s))
@@ -1599,7 +1607,7 @@ def _score_news_sentiment(news_items: list[dict[str, Any]]) -> tuple[list[dict[s
 def analyze_ticker(symbol: str, force_refresh: bool = False) -> dict[str, Any]:
     sym = symbol.upper().strip()
     cache = get_cache()
-    ck = f"analysis_v4_{sym}"
+    ck = f"analysis_v5_{sym}"
     if not force_refresh:
         cached = cache.get(ck)
         if cached:
@@ -1623,6 +1631,11 @@ def analyze_ticker(symbol: str, force_refresh: bool = False) -> dict[str, Any]:
     earnings_pb = _compute_earnings_playbook(market["prices"], market["earnings_history"], sec_8k_dates, market["calendar"])
     unclaimed = _compute_unclaimed_revenue(all_quarters)
     insiders = sec.get("insiders", {"available": False, "signal": "neutral", "transactions": []}) if sec else {"available": False, "signal": "neutral", "transactions": []}
+    politicians = fetch_politician_trades(
+        sym,
+        company_name=info.get("shortName") or info.get("longName"),
+        force_refresh=force_refresh,
+    )
 
     shares = info.get("shares_outstanding")
     if not shares and info.get("market_cap") and technicals["price"] > 0:
@@ -1650,6 +1663,7 @@ def analyze_ticker(symbol: str, force_refresh: bool = False) -> dict[str, Any]:
         val_bands=val_bands,
         rev_dcf=rev_dcf,
         risk_profile=risk_profile,
+        politicians=politicians,
     )
 
     pit_filings = sec.get("point_in_time_filings", []) if sec else []
@@ -1738,6 +1752,7 @@ def analyze_ticker(symbol: str, force_refresh: bool = False) -> dict[str, Any]:
             "what_if_defaults": what_if_defaults,
             "anomalies": anomalies,
             "insiders": insiders,
+            "politicians": politicians,
             "backtest": backtest,
             "monte_carlo": monte_carlo,
             "price_chart": {
@@ -1758,7 +1773,8 @@ def analyze_ticker(symbol: str, force_refresh: bool = False) -> dict[str, Any]:
             "news_sentiment": news_sentiment,
             "seasonality": seasonality,
             "disclaimer": (
-                "ExitLens is for educational and analytical research only using public SEC EDGAR, NYFed, BLS, and market data. "
+                "ExitLens is for educational and analytical research only using public SEC EDGAR, NYFed, BLS, "
+                "Capitol Trades (STOCK Act PTRs), ApeWisdom Reddit mentions, and market data. "
                 "It is not personalized investment, tax, or financial advice."
             ),
         }
