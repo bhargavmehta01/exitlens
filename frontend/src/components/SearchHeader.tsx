@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  ArrowUp,
   Bookmark,
   Flame,
   HelpCircle,
@@ -32,6 +33,17 @@ const STRIP_TABS: { key: StripTab; label: string; icon?: React.ReactNode }[] = [
   { key: 'reddit_trending', label: 'Reddit' },
 ];
 
+export interface ActiveStockContext {
+  symbol: string;
+  name: string;
+  price: number;
+  dayChangePct: number;
+  actionZone: string;
+  buyScore: number;
+  sellScore: number;
+  tierColor: 'rose' | 'amber' | 'slate' | 'emerald';
+}
+
 interface SearchHeaderProps {
   currentSymbol: string;
   loading: boolean;
@@ -40,12 +52,15 @@ interface SearchHeaderProps {
   watchlistCount: number;
   trending: TrendingResponse | null;
   trendingLoading: boolean;
+  activeStock?: ActiveStockContext | null;
+  showActiveBar?: boolean;
   user: AuthUser | null;
   onToggleDark: () => void;
   onSelectSymbol: (sym: string, refresh?: boolean) => void;
   onToggleWatchlist: (sym: string) => void;
   onRemoveWatchlist: (sym: string) => void;
   onRefreshTrending: () => void;
+  onScrollTop?: () => void;
   onOpenWatchlist: () => void;
   onJumpDiscipline: () => void;
   onOpenGuide: () => void;
@@ -61,12 +76,15 @@ export const SearchHeader: React.FC<SearchHeaderProps> = ({
   watchlistCount,
   trending,
   trendingLoading,
+  activeStock,
+  showActiveBar,
   user,
   onToggleDark,
   onSelectSymbol,
   onToggleWatchlist,
   onRemoveWatchlist,
   onRefreshTrending,
+  onScrollTop,
   onOpenWatchlist,
   onJumpDiscipline,
   onOpenGuide,
@@ -415,6 +433,75 @@ export const SearchHeader: React.FC<SearchHeaderProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Prominent Sticky Active-Stock Context Bar when scrolled past hero */}
+      {showActiveBar && activeStock && (
+        <div className="border-t border-[var(--accent-gold)]/35 bg-slate-900 text-slate-100 dark:bg-[#0f172a]/98 backdrop-blur-md shadow-md">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 py-2 flex items-center justify-between gap-3 flex-wrap">
+            <button
+              type="button"
+              onClick={onScrollTop}
+              className="flex items-center gap-2.5 min-w-0 text-left cursor-pointer group"
+              title="Scroll back to top overview"
+            >
+              <span className="font-mono-num text-xs font-bold px-2 py-0.5 rounded-md bg-amber-400/20 text-amber-300 border border-amber-400/40 shrink-0">
+                {activeStock.symbol}
+              </span>
+              <span className="font-semibold text-sm sm:text-base text-white truncate max-w-[220px] sm:max-w-sm group-hover:text-amber-200 transition">
+                {activeStock.name}
+              </span>
+              <span className="font-mono-num text-xs sm:text-sm text-slate-200 shrink-0">
+                ${activeStock.price.toFixed(2)}
+              </span>
+              <span
+                className={`font-mono-num text-xs font-semibold shrink-0 ${
+                  activeStock.dayChangePct >= 0 ? 'text-emerald-400' : 'text-rose-400'
+                }`}
+              >
+                {activeStock.dayChangePct >= 0 ? '+' : ''}
+                {activeStock.dayChangePct.toFixed(2)}%
+              </span>
+            </button>
+
+            <div className="flex items-center gap-2 shrink-0">
+              <span
+                className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${
+                  activeStock.tierColor === 'rose'
+                    ? 'bg-rose-500/20 text-rose-200 border-rose-400/40'
+                    : activeStock.tierColor === 'amber'
+                      ? 'bg-amber-500/20 text-amber-200 border-amber-400/40'
+                      : activeStock.tierColor === 'emerald'
+                        ? 'bg-emerald-500/20 text-emerald-200 border-emerald-400/40'
+                        : 'bg-slate-700/70 text-slate-200 border-slate-500/40'
+                }`}
+              >
+                {activeStock.actionZone}
+              </span>
+              <span className="font-mono-num text-[11px] text-slate-300 hidden md:inline">
+                B/S <strong className="text-emerald-300">{activeStock.buyScore}</strong> /{' '}
+                <strong className="text-rose-300">{activeStock.sellScore}</strong>
+              </span>
+              <button
+                type="button"
+                onClick={() => onToggleWatchlist(activeStock.symbol)}
+                className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-amber-300 cursor-pointer"
+                title={watchlist.includes(activeStock.symbol) ? 'Remove from watchlist' : 'Save to watchlist'}
+              >
+                <Star
+                  className={`w-3.5 h-3.5 ${watchlist.includes(activeStock.symbol) ? 'fill-amber-400 text-amber-400' : ''}`}
+                />
+              </button>
+              <button
+                type="button"
+                onClick={onScrollTop}
+                className="px-2 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-[11px] font-medium text-slate-100 inline-flex items-center gap-1 cursor-pointer"
+              >
+                <ArrowUp className="w-3 h-3" /> Top
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </header>
   );
 };

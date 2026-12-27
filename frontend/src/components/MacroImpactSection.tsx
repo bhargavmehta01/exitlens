@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import type * as echarts from 'echarts';
-import { Activity, Sparkles } from 'lucide-react';
+import { Activity, Droplets, Sparkles } from 'lucide-react';
 import type { AnalysisResponse, RegimeRow } from '../types';
 import { EChartBox } from './EChartBox';
 import { InfoTip } from './InfoTip';
@@ -9,11 +9,14 @@ import { clsTone, fmtPct } from '../utils/format';
 interface Props {
   data: AnalysisResponse;
   dark: boolean;
+  onAskMetric?: (id: string) => void;
 }
 
-export const MacroImpactSection: React.FC<Props> = ({ data, dark }) => {
+export const MacroImpactSection: React.FC<Props> = ({ data, dark, onAskMetric }) => {
   const [regimeTab, setRegimeTab] = useState<'rate' | 'cpi' | 'vix'>('rate');
+  const [liqChartMode, setLiqChartMode] = useState<'net_spx' | 'components'>('net_spx');
   const ma = data.macro_analysis;
+  const liq = data.liquidity;
 
   const textColor = dark ? '#94a3b8' : '#64748b';
   const gridColor = dark ? 'rgba(148,163,184,0.12)' : 'rgba(30,41,59,0.08)';
@@ -24,6 +27,44 @@ export const MacroImpactSection: React.FC<Props> = ({ data, dark }) => {
     if (regimeTab === 'cpi') return ma.cpi_regimes || [];
     return ma.vix_regimes || [];
   }, [ma, regimeTab]);
+
+  const liquidityChartOption = useMemo<echarts.EChartsOption>(() => {
+    const ws = liq?.weekly_series || [];
+    const dates = ws.map((w) => w.date);
+    if (liqChartMode === 'components') {
+      return {
+        backgroundColor: 'transparent',
+        tooltip: { trigger: 'axis', backgroundColor: dark ? '#0f172a' : '#fff', textStyle: { color: dark ? '#f1f5f9' : '#1e293b', fontSize: 12 } },
+        legend: { top: 0, textStyle: { color: textColor, fontSize: 11 } },
+        grid: { left: 54, right: 48, top: 36, bottom: 32 },
+        xAxis: { type: 'category', data: dates, axisLabel: { color: textColor, fontSize: 10 }, axisLine: { lineStyle: { color: gridColor } } },
+        yAxis: [
+          { type: 'value', scale: true, axisLabel: { color: textColor, fontSize: 10, formatter: '${value}T' }, splitLine: { lineStyle: { color: gridColor } } },
+          { type: 'value', scale: true, axisLabel: { color: textColor, fontSize: 10, formatter: '${value}B' }, splitLine: { show: false } },
+        ],
+        series: [
+          { name: 'Fed SOMA ($T)', type: 'line', data: ws.map((w) => w.soma_t), showSymbol: false, lineStyle: { width: 2.2, color: '#38bdf8' } },
+          { name: 'Treasury TGA ($B)', type: 'line', yAxisIndex: 1, data: ws.map((w) => w.tga_b), showSymbol: false, lineStyle: { width: 1.8, color: '#f97316' } },
+          { name: 'NYFed ON RRP ($B)', type: 'line', yAxisIndex: 1, data: ws.map((w) => w.rrp_b), showSymbol: false, lineStyle: { width: 1.8, color: '#a855f7' } },
+        ],
+      };
+    }
+    return {
+      backgroundColor: 'transparent',
+      tooltip: { trigger: 'axis', backgroundColor: dark ? '#0f172a' : '#fff', textStyle: { color: dark ? '#f1f5f9' : '#1e293b', fontSize: 12 } },
+      legend: { top: 0, textStyle: { color: textColor, fontSize: 11 } },
+      grid: { left: 54, right: 54, top: 36, bottom: 32 },
+      xAxis: { type: 'category', data: dates, axisLabel: { color: textColor, fontSize: 10 }, axisLine: { lineStyle: { color: gridColor } } },
+      yAxis: [
+        { type: 'value', scale: true, axisLabel: { color: '#10b981', fontSize: 10, formatter: '${value}T' }, splitLine: { lineStyle: { color: gridColor } } },
+        { type: 'value', scale: true, axisLabel: { color: textColor, fontSize: 10, formatter: (v: number) => v.toLocaleString() }, splitLine: { show: false } },
+      ],
+      series: [
+        { name: 'US Net Liquidity ($T)', type: 'line', data: ws.map((w) => w.net_liq_t), showSymbol: false, lineStyle: { width: 2.2, color: '#10b981' }, areaStyle: { color: 'rgba(16,185,129,0.08)' } },
+        { name: 'S&P 500', type: 'line', yAxisIndex: 1, data: ws.map((w) => w.spx), showSymbol: false, lineStyle: { width: 1.8, color: '#c69749' } },
+      ],
+    };
+  }, [liq?.weekly_series, liqChartMode, dark, textColor, gridColor]);
 
   const regimeChartOption = useMemo<echarts.EChartsOption>(() => {
     return {
@@ -286,6 +327,152 @@ export const MacroImpactSection: React.FC<Props> = ({ data, dark }) => {
           </div>
         </div>
       </div>
+
+      {/* US Net Liquidity & Collateral Stress (Howell Framework — Free Public Data) */}
+      {liq && liq.available && liq.snapshot && (
+        <div className="card-surface p-5 sm:p-6 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
+            <div>
+              <div className="flex items-center gap-2 flex-wrap">
+                <Droplets className="w-4 h-4 text-sky-500" />
+                <h3 className="font-serif-display text-2xl sm:text-3xl text-[var(--ink-primary)]">
+                  US Net Liquidity &amp; Collateral Stress
+                  <InfoTip id="us_net_liquidity" symbol={data.symbol} onAsk={onAskMetric} />
+                </h3>
+              </div>
+              <p className="text-xs text-[var(--ink-muted)] mt-0.5">
+                Free public proxy (~80% of Howell&apos;s liquidity framework): Fed SOMA − Treasury TGA − NYFed ON RRP, plus ^MOVE, SOFR &amp; DXY · as of {liq.snapshot.as_of_date}
+              </p>
+            </div>
+            <div className="flex items-center gap-2 flex-wrap font-mono-num text-xs">
+              <span
+                className={`px-3 py-1 rounded-full font-bold border ${
+                  (liq.score_100 ?? 50) >= 65
+                    ? 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 border-emerald-500/35'
+                    : (liq.score_100 ?? 50) >= 45
+                      ? 'bg-amber-500/12 text-amber-800 dark:text-amber-200 border-amber-500/35'
+                      : 'bg-rose-500/12 text-rose-700 dark:text-rose-300 border-rose-500/35'
+                }`}
+              >
+                {liq.score_100}/100 · {liq.cycle_phase}
+              </span>
+            </div>
+          </div>
+
+          <div className="subtle-surface px-4 py-2.5 text-xs flex items-center justify-between flex-wrap gap-2">
+            <div>
+              <strong className="text-[var(--ink-primary)]">Suggested Posture:</strong>{' '}
+              <span className="text-[var(--ink-muted)]">{liq.portfolio_tilt}</span>
+            </div>
+            <div className="flex items-center gap-2 font-mono-num text-[11px]">
+              {liq.snapshot.gld_3m_pct != null && (
+                <span className="px-2 py-0.5 rounded bg-[var(--bg-card)] border border-[var(--border-subtle)]">
+                  GLD 3M: <strong className={clsTone(liq.snapshot.gld_3m_pct)}>{fmtPct(liq.snapshot.gld_3m_pct)}</strong>
+                </span>
+              )}
+              {liq.snapshot.btc_3m_pct != null && (
+                <span className="px-2 py-0.5 rounded bg-[var(--bg-card)] border border-[var(--border-subtle)]">
+                  BTC 3M: <strong className={clsTone(liq.snapshot.btc_3m_pct)}>{fmtPct(liq.snapshot.btc_3m_pct)}</strong>
+                </span>
+              )}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+            <MacroTile
+              label="US Net Liquidity"
+              value={liq.snapshot.net_liq_t != null ? `$${liq.snapshot.net_liq_t.toFixed(2)}T` : '—'}
+              sub={liq.snapshot.chg_13w_b != null ? `13W: ${liq.snapshot.chg_13w_b > 0 ? '+' : ''}$${liq.snapshot.chg_13w_b.toFixed(0)}B` : undefined}
+            />
+            <MacroTile
+              label="Fed SOMA Assets"
+              value={liq.snapshot.soma_t != null ? `$${liq.snapshot.soma_t.toFixed(2)}T` : '—'}
+              sub="NYFed weekly"
+            />
+            <MacroTile
+              label="Treasury TGA"
+              value={liq.snapshot.tga_b != null ? `$${liq.snapshot.tga_b.toFixed(0)}B` : '—'}
+              sub="Cash drain (-)"
+            />
+            <MacroTile
+              label="NYFed ON RRP"
+              value={liq.snapshot.rrp_b != null ? `$${liq.snapshot.rrp_b.toFixed(1)}B` : '—'}
+              sub="Reverse Repo (-)"
+            />
+            <div className="card-surface px-4 py-3">
+              <div className="text-[10px] uppercase tracking-wider text-[var(--ink-muted)] inline-flex items-center">
+                ^MOVE Collateral
+                <InfoTip id="move_collateral" symbol={data.symbol} onAsk={onAskMetric} />
+              </div>
+              <div className="font-mono-num text-xl font-semibold text-[var(--ink-primary)] mt-0.5">
+                {liq.snapshot.move != null ? liq.snapshot.move.toFixed(1) : '—'}
+              </div>
+              <div className="text-[10px] text-[var(--ink-muted)] truncate">
+                {liq.snapshot.move_3m_pct != null ? `3M: ${fmtPct(liq.snapshot.move_3m_pct)}` : 'Treasury vol'}
+              </div>
+            </div>
+            <MacroTile
+              label="SOFR−EFFR / DXY"
+              value={liq.snapshot.sofr_effr_spread_bps != null ? `${liq.snapshot.sofr_effr_spread_bps > 0 ? '+' : ''}${liq.snapshot.sofr_effr_spread_bps.toFixed(0)} bps` : '—'}
+              sub={`DXY: ${liq.snapshot.dxy ?? '—'} (${liq.snapshot.dxy_3m_pct != null ? fmtPct(liq.snapshot.dxy_3m_pct) : '—'})`}
+            />
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+            <div className="lg:col-span-8 space-y-2">
+              <div className="flex items-center justify-between flex-wrap gap-2">
+                <div className="text-xs font-semibold text-[var(--ink-primary)]">5-Year Liquidity Cycle Tracker</div>
+                <div className="inline-flex rounded-lg bg-[var(--bg-subtle)] p-0.5 border border-[var(--border-subtle)] text-[11px]">
+                  <button
+                    type="button"
+                    onClick={() => setLiqChartMode('net_spx')}
+                    className={`px-2.5 py-1 rounded-md cursor-pointer ${liqChartMode === 'net_spx' ? 'bg-[var(--bg-card)] text-[var(--ink-primary)] font-semibold shadow-sm' : 'text-[var(--ink-muted)]'}`}
+                  >
+                    Net Liq vs S&amp;P 500
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setLiqChartMode('components')}
+                    className={`px-2.5 py-1 rounded-md cursor-pointer ${liqChartMode === 'components' ? 'bg-[var(--bg-card)] text-[var(--ink-primary)] font-semibold shadow-sm' : 'text-[var(--ink-muted)]'}`}
+                  >
+                    SOMA / TGA / RRP
+                  </button>
+                </div>
+              </div>
+              <EChartBox option={liquidityChartOption} height={265} />
+            </div>
+
+            <div className="lg:col-span-4 space-y-2.5">
+              <div className="text-xs font-semibold text-[var(--ink-primary)]">Liquidity Pillar Breakdown</div>
+              <div className="space-y-1.5">
+                {liq.components.map((c) => (
+                  <div key={c.name} className="subtle-surface px-3 py-2 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-medium text-[var(--ink-primary)]">{c.name}</span>
+                      <span className={`font-mono-num text-[10px] font-semibold px-1.5 py-0.5 rounded ${
+                        c.status === 'Bullish' || c.status === 'Constructive'
+                          ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                          : c.status === 'Headwind' || c.status === 'Caution'
+                            ? 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
+                            : 'bg-[var(--bg-card)] text-[var(--ink-muted)]'
+                      }`}>
+                        {c.value} · {c.status}
+                      </span>
+                    </div>
+                    <div className="text-[10px] text-[var(--ink-muted)] mt-0.5">{c.note}</div>
+                  </div>
+                ))}
+              </div>
+              {liq.stock_sensitivity?.available && (
+                <div className="rounded-xl border border-sky-500/30 bg-sky-500/8 px-3 py-2.5 text-xs">
+                  <div className="font-semibold text-[var(--ink-primary)]">{data.symbol}: {liq.stock_sensitivity.label}</div>
+                  <div className="text-[11px] text-[var(--ink-muted)] mt-0.5">{liq.stock_sensitivity.summary}</div>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </section>
   );
 };

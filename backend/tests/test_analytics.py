@@ -15,6 +15,7 @@ from app.main import app
 from app.models import sanitize_json
 from app.services.analytics import analyze_ticker
 from app.services.auth import decrypt_secret, encrypt_secret, init_auth_db
+from app.services.liquidity import get_liquidity_bundle
 from app.services.market_data import fetch_trending_tickers, search_tickers
 from app.services.politicians import fetch_politician_trades, fetch_recent_congress_trades
 from app.services.portfolio import init_portfolio_db
@@ -158,6 +159,39 @@ def test_trending_tickers():
     for key in ("yahoo_trending", "most_actives", "day_gainers", "day_losers", "congress_top", "reddit_trending"):
         assert key in cats
         assert len(cats[key]) > 0, f"Expected non-empty trending category: {key}"
+
+
+def test_us_net_liquidity_bundle():
+    liq = get_liquidity_bundle(force_refresh=True)
+    _assert_no_nan_inf(liq)
+    json.dumps(liq, allow_nan=False)
+    sn = liq["snapshot"]
+    print(
+        "Liquidity:",
+        liq["score_100"],
+        liq["cycle_phase"],
+        "NetLiq:",
+        sn["net_liq_t"],
+        "SOMA:",
+        sn["soma_t"],
+        "TGA:",
+        sn["tga_b"],
+        "RRP:",
+        sn["rrp_b"],
+        "MOVE:",
+        sn["move"],
+        "SOFR-EFFR:",
+        sn["sofr_effr_spread_bps"],
+        "weeks:",
+        len(liq["weekly_series"]),
+    )
+    assert liq["available"] is True
+    assert 0 <= liq["score_100"] <= 100
+    assert sn["net_liq_t"] > 3.0
+    assert sn["soma_t"] > 4.0
+    assert sn["tga_b"] > 0
+    assert sn["move"] > 0
+    assert len(liq["weekly_series"]) >= 100
 
 
 def test_auth_isolation_and_3_account_schwab_csv():

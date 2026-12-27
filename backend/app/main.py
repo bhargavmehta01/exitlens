@@ -26,6 +26,7 @@ from app.services.auth import (
     require_user,
 )
 from app.services.cache import get_cache
+from app.services.liquidity import get_liquidity_bundle
 from app.services.macro import MACRO_CACHE_KEY, get_macro_bundle
 from app.services.market_data import fetch_trending_tickers, search_tickers
 from app.services.politicians import fetch_recent_congress_trades
@@ -150,6 +151,17 @@ def macro(refresh: int = Query(0, ge=0, le=1)):
     except Exception as exc:
         logger.exception("Macro endpoint failed")
         raise HTTPException(status_code=502, detail=f"Failed to load macro data: {exc}")
+
+
+@app.get("/api/liquidity")
+def liquidity(refresh: int = Query(0, ge=0, le=1)):
+    try:
+        macro_b = get_macro_bundle()
+        effr = macro_b.get("snapshot", {}).get("effr") if macro_b else None
+        return get_liquidity_bundle(effr_latest=effr, force_refresh=bool(refresh))
+    except Exception as exc:
+        logger.exception("Liquidity endpoint failed")
+        raise HTTPException(status_code=502, detail=f"Failed to load liquidity data: {exc}")
 
 
 @app.get("/api/politicians/recent")

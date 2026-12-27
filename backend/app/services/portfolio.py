@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import csv
 import io
+import logging
 import math
 import re
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 from typing import Any
@@ -16,7 +18,9 @@ from scipy.optimize import minimize
 
 from app.models import sanitize_json
 from app.services.auth import get_conn
+from app.services.liquidity import get_liquidity_bundle
 
+logger = logging.getLogger(__name__)
 _pf_lock = threading.Lock()
 
 
@@ -545,15 +549,23 @@ def get_portfolio_dashboard(user_id: int, analyze_fn: Any) -> dict[str, Any]:
             agg[sym]["stored_mv"] += float(p["market_value"])
         agg[sym]["accounts"].append(f"{p['account_name']} ({p['owner_label']})")
 
-    # Enrich each unique symbol with live ExitLens analysis (cached)
-    unique_syms = list(agg.keys())[:18]
+    # Enrich each unique symbol sorted by market value (up to 60 holdings) with retry on transient errors
+    unique_syms = [
+        sym for sym, _ in sorted(agg.items(), key=lambda kv: kv[1]["stored_mv"], reverse=True)[:60]
+    ]
     enriched_map: dict[str, dict[str, Any]] = {}
 
     def _enrich(s: str) -> tuple[str, dict[str, Any] | None]:
-        try:
-            return s, analyze_fn(s)
-        except Exception:
-            return s, None
+        for attempt in range(2):
+            try:
+                return s, analyze_fn(s)
+            except Exception as exc:
+                if attempt == 0:
+                    time.sleep(0.6)
+                    continue
+                logger.warning("Portfolio enrichment failed for %s: %s", s, exc)
+                return s, None
+        return s, None
 
     with ThreadPoolExecutor(max_workers=4) as pool:
         futs = [pool.submit(_enrich, s) for s in unique_syms]
@@ -626,6 +638,23 @@ def get_portfolio_dashboard(user_id: int, analyze_fn: Any) -> dict[str, Any]:
     opt_w = np.array([h["market_value"] / max(equity_val, 1.0) for h in holdings if h["market_value"] > 0], dtype=float)
     optimizer = _optimize_portfolio(opt_syms, opt_w)
 
+    liquidity_regime: dict[str, Any] | None = None
+    try:
+        liq = get_liquidity_bundle()
+        if liq and liq.get("available"):
+            snap = liq.get("snapshot", {})
+            liquidity_regime = {
+                "score_100": liq.get("score_100"),
+                "cycle_phase": liq.get("cycle_phase"),
+                "portfolio_tilt": liq.get("portfolio_tilt"),
+                "net_liq_t": snap.get("net_liq_t"),
+                "chg_13w_b": snap.get("chg_13w_b"),
+                "move": snap.get("move"),
+                "dxy": snap.get("dxy"),
+            }
+    except Exception as exc:
+        logger.warning("Portfolio liquidity summary failed: %s", exc)
+
     return sanitize_json(
         {
             "accounts": accts,
@@ -645,6 +674,7 @@ def get_portfolio_dashboard(user_id: int, analyze_fn: Any) -> dict[str, Any]:
             },
             "sector_weights": sector_weights,
             "optimizer": optimizer,
+            "liquidity_regime": liquidity_regime,
         }
     )
 

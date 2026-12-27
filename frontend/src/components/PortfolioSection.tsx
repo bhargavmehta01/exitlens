@@ -140,6 +140,30 @@ export const PortfolioSection: React.FC<Props> = ({ dark, onSelectSymbol, onAskM
       {msg && <div className="rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-4 py-2.5 text-xs text-emerald-800 dark:text-emerald-200 flex items-center gap-2"><CheckCircle2 className="w-4 h-4" />{msg}</div>}
       {err && <div className="rounded-xl border border-rose-500/35 bg-rose-500/10 px-4 py-2.5 text-xs text-rose-700 dark:text-rose-300 flex items-center gap-2"><AlertTriangle className="w-4 h-4" />{err}</div>}
 
+      {/* Macro Liquidity Posture Strip */}
+      {pf?.liquidity_regime && (
+        <div className="card-surface px-4 py-3 flex items-center justify-between flex-wrap gap-3 text-xs border-l-4 border-l-sky-500">
+          <div className="flex items-center gap-2.5 flex-wrap">
+            <span className="font-semibold text-[var(--ink-primary)]">US Net Liquidity Regime:</span>
+            <span className={`px-2.5 py-0.5 rounded-full font-mono-num font-bold border ${
+              pf.liquidity_regime.score_100 >= 65
+                ? 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 border-emerald-500/30'
+                : pf.liquidity_regime.score_100 >= 45
+                  ? 'bg-amber-500/12 text-amber-800 dark:text-amber-200 border-amber-500/30'
+                  : 'bg-rose-500/12 text-rose-700 dark:text-rose-300 border-rose-500/30'
+            }`}>
+              {pf.liquidity_regime.score_100}/100 · {pf.liquidity_regime.cycle_phase}
+            </span>
+            <span className="text-[var(--ink-muted)]">{pf.liquidity_regime.portfolio_tilt}</span>
+          </div>
+          <div className="font-mono-num text-[11px] text-[var(--ink-muted)] flex items-center gap-3">
+            {pf.liquidity_regime.net_liq_t != null && <span>Net Liq: <strong className="text-[var(--ink-primary)]">${pf.liquidity_regime.net_liq_t.toFixed(2)}T</strong></span>}
+            {pf.liquidity_regime.chg_13w_b != null && <span>13W: <strong className={clsTone(pf.liquidity_regime.chg_13w_b)}>{pf.liquidity_regime.chg_13w_b > 0 ? '+' : ''}${pf.liquidity_regime.chg_13w_b.toFixed(0)}B</strong></span>}
+            {pf.liquidity_regime.move != null && <span>^MOVE: <strong className="text-[var(--ink-primary)]">{pf.liquidity_regime.move.toFixed(1)}</strong></span>}
+          </div>
+        </div>
+      )}
+
       {/* Summary Cards */}
       {pf && (
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">

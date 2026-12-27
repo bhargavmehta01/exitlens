@@ -104,6 +104,22 @@ function answerQuestion(qRaw: string, data: AnalysisResponse | null, metricId?: 
       : `Reddit Buzz: currently outside the ApeWisdom Top 300 trending tickers (quiet retail chatter).`;
     return `**US Congress & Community Radar for ${s}**\n• Signal: **${p.signal.replace('_', ' ')}**\n• 12M Disclosures: **${p.recent_12m_buys} buys** (${fmtMoney(p.recent_12m_buy_usd, 0)} est.) vs **${p.recent_12m_sells} sells** (${fmtMoney(p.recent_12m_sell_usd, 0)} est.)\n• Party split: D ${p.dem_buys_12m}B/${p.dem_sells_12m}S · R ${p.rep_buys_12m}B/${p.rep_sells_12m}S${p.avg_reporting_gap_days !== null ? ` · Avg lag ${p.avg_reporting_gap_days}d` : ''}\n• ${redditLine}\n\n${p.summary}`;
   }
+  if (metricId === 'us_net_liquidity' || metricId === 'move_collateral' || /liquidity|howell|soma|tga|rrp|reverse repo|move|sofr|dxy|collateral/.test(q)) {
+    const lq = data.liquidity;
+    if (!lq || !lq.available || !lq.snapshot) return `US Net Liquidity data were unavailable for ${s}.`;
+    const sn = lq.snapshot;
+    const sens = lq.stock_sensitivity;
+    return [
+      `**US Net Liquidity & Collateral Stress: ${lq.score_100}/100 · ${lq.cycle_phase}**`,
+      `• **Net Liquidity:** $${sn.net_liq_t?.toFixed(2) ?? '—'}T (13W: ${sn.chg_13w_b !== null ? `${sn.chg_13w_b > 0 ? '+' : ''}$${sn.chg_13w_b.toFixed(0)}B` : '—'})`,
+      `• **Components:** SOMA $${sn.soma_t?.toFixed(2) ?? '—'}T − TGA $${sn.tga_b?.toFixed(0) ?? '—'}B − ON RRP $${sn.rrp_b?.toFixed(1) ?? '—'}B`,
+      `• **Collateral Vol (^MOVE):** ${sn.move ?? '—'} · **SOFR−EFFR:** ${sn.sofr_effr_spread_bps ?? '—'} bps · **DXY 3M:** ${sn.dxy_3m_pct ?? '—'}%`,
+      sens?.available ? `• **${s} Sensitivity:** ${sens.summary}` : '',
+      `• **Suggested Posture:** ${lq.portfolio_tilt}`,
+    ]
+      .filter(Boolean)
+      .join('\n');
+  }
   if (metricId === 'effr_regime' || metricId === 'ols_beta_10y' || metricId === 'ols_beta_cpi' || /macro|fed|cpi|inflation|yield/.test(q)) {
     const rr = data.macro_analysis.rate_regimes || [];
     const lines = rr.map((r) => `• ${r.regime}: ${r.months} mo · med ${fmtPct(r.median_monthly_pct)} · vs S&P ${fmtPct(r.vs_spx_median_pct)}`).join('\n');
@@ -158,6 +174,7 @@ export const AskExplainerDrawer: React.FC<Props> = ({ open, initialMetricId, dat
     'Explain the order book / RPO',
     'How accurate was the backtest?',
     'Check balance sheet & accounting health',
+    'How is US Net Liquidity right now?',
     'Explain the 90-day Monte Carlo cone',
     'Are politicians or Reddit trading this?',
   ];

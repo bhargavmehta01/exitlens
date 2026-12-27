@@ -226,6 +226,15 @@ export interface PortfolioDashboard {
     high_correlation_pairs?: { a: string; b: string; corr: number }[];
     allocation?: { symbol: string; current_pct: number; optimal_pct: number; delta_pct: number }[];
   };
+  liquidity_regime?: {
+    score_100: number;
+    cycle_phase: string;
+    portfolio_tilt: string;
+    net_liq_t: number | null;
+    chg_13w_b: number | null;
+    move: number | null;
+    dxy: number | null;
+  } | null;
 }
 
 export interface SchwabStatus {
@@ -536,6 +545,7 @@ export interface AnalysisResponse {
   };
   politicians?: PoliticianData;
   accounting?: AccountingHealth;
+  liquidity?: LiquidityData;
   backtest: {
     available: boolean;
     reason?: string;
@@ -861,4 +871,67 @@ export interface AccountingHealth {
   };
   green_flags: string[];
   red_flags: string[];
+}
+
+export interface LiquidityComponent {
+  name: string;
+  value: string;
+  status: string;
+  note: string;
+}
+
+export interface LiquidityWeeklyPoint {
+  date: string;
+  net_liq_t: number;
+  soma_t: number;
+  tga_b: number;
+  rrp_b: number;
+  spx: number | null;
+  move: number | null;
+}
+
+export interface LiquidityData {
+  available: boolean;
+  updated_at?: string;
+  source?: string;
+  score_100?: number;
+  cycle_phase?: string;
+  portfolio_tilt?: string;
+  snapshot?: {
+    as_of_date: string | null;
+    net_liq_t: number | null;
+    soma_t: number | null;
+    tga_b: number | null;
+    rrp_b: number | null;
+    chg_4w_b: number | null;
+    chg_4w_pct: number | null;
+    chg_13w_b: number | null;
+    chg_13w_pct: number | null;
+    chg_52w_b: number | null;
+    chg_52w_pct: number | null;
+    sofr: number | null;
+    sofr_effr_spread_bps: number | null;
+    sofr_tail_spread_bps: number | null;
+    move: number | null;
+    move_3m_pct: number | null;
+    dxy: number | null;
+    dxy_3m_pct: number | null;
+    hyg_ief_ratio: number | null;
+    hyg_ief_3m_pct: number | null;
+    gld_price: number | null;
+    gld_3m_pct: number | null;
+    btc_price: number | null;
+    btc_3m_pct: number | null;
+  };
+  components: LiquidityComponent[];
+  weekly_series: LiquidityWeeklyPoint[];
+  stock_sensitivity?: {
+    available: boolean;
+    n_months?: number;
+    corr_net_liq?: number;
+    beta_per_1pct_liq?: number;
+    p_value?: number;
+    label?: string;
+    summary?: string;
+  };
 }

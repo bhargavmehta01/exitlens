@@ -232,6 +232,22 @@ export const METRIC_GLOSSARY: Record<string, MetricHelp> = {
     why: 'Avoids distorting results with mid-month Fed hikes, incomplete months, or inflated arithmetic annualization.',
     howToRead: 'Compare Median Monthly Return AND vs. S&P 500 excess spread. Treat buckets with fewer than 5 months as directional only.',
   },
+  us_net_liquidity: {
+    id: 'us_net_liquidity',
+    term: 'US Net Liquidity (Fed SOMA − TGA − ON RRP)',
+    category: 'Macro',
+    what: 'Measures actual dollar reserves flowing into private markets: Federal Reserve SOMA holdings minus the US Treasury General Account (TGA) minus NYFed Overnight Reverse Repo (ON RRP).',
+    why: 'Core free public proxy (~80%) for Michael Howell’s Global Liquidity framework—equity multiples and tech/growth risk appetite historically track 13-week liquidity impulses closely.',
+    howToRead: 'Rising 13W impulse (>+$30B to +$150B) is a tailwind for risk assets; draining liquidity (<−$30B to −$150B) calls for higher cash discipline.',
+  },
+  move_collateral: {
+    id: 'move_collateral',
+    term: '^MOVE Index (Collateral Volatility)',
+    category: 'Macro',
+    what: 'Implied volatility on US Treasury options—the bond market’s equivalent of the VIX.',
+    why: 'Treasuries are the core collateral backing global repo lending. Higher Treasury volatility forces larger haircuts and silently shrinks private-sector liquidity.',
+    howToRead: '< 85 = calm collateral · 85–105 = normal · 105–125 = caution · > 125 = systemic funding stress.',
+  },
   sharpe: {
     id: 'sharpe',
     term: 'Sharpe Ratio (5Y)',

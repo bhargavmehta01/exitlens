@@ -90,6 +90,25 @@ export function App() {
     }
   });
   const disciplineRef = useRef<HTMLDivElement | null>(null);
+  const heroRef = useRef<HTMLDivElement | null>(null);
+  const [heroOutOfView, setHeroOutOfView] = useState(false);
+
+  useEffect(() => {
+    if (!data || tab === 'portfolio') {
+      setHeroOutOfView(false);
+      return;
+    }
+    const el = heroRef.current;
+    if (!el || typeof IntersectionObserver === 'undefined') return;
+    const obs = new IntersectionObserver(
+      (entries) => {
+        setHeroOutOfView(!entries[0].isIntersecting);
+      },
+      { threshold: 0, rootMargin: '-120px 0px 0px 0px' }
+    );
+    obs.observe(el);
+    return () => obs.disconnect();
+  }, [data, tab]);
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', dark);
@@ -230,6 +249,22 @@ export function App() {
         watchlistCount={watchlist.length}
         trending={trending}
         trendingLoading={trendingLoading}
+        activeStock={
+          data
+            ? {
+                symbol: data.symbol,
+                name: data.company.name,
+                price: data.quote.price,
+                dayChangePct: data.quote.day_change_pct,
+                actionZone: data.buy_readiness.action_zone,
+                buyScore: data.buy_readiness.score,
+                sellScore: data.sell_readiness.score,
+                tierColor: data.sell_readiness.color,
+              }
+            : null
+        }
+        showActiveBar={Boolean(data && tab !== 'portfolio' && heroOutOfView)}
+        onScrollTop={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
         user={user}
         onToggleDark={() => setDark((d) => !d)}
         onSelectSymbol={(s, ref) => {
@@ -265,13 +300,15 @@ export function App() {
         ) : data ? (
           <div className={`space-y-6 transition-opacity ${loading ? 'opacity-60 pointer-events-none' : 'opacity-100'}`}>
             {tab !== 'portfolio' && (
-              <SellReadinessHero
-                data={data}
-                discipline={currentDiscipline}
-                isWatchlisted={watchlist.includes(symbol)}
-                onToggleWatchlist={() => toggleWatchlist(symbol)}
-                onAskMetric={openAskForMetric}
-              />
+              <div ref={heroRef}>
+                <SellReadinessHero
+                  data={data}
+                  discipline={currentDiscipline}
+                  isWatchlisted={watchlist.includes(symbol)}
+                  onToggleWatchlist={() => toggleWatchlist(symbol)}
+                  onAskMetric={openAskForMetric}
+                />
+              </div>
             )}
 
             <nav className="flex items-center gap-1.5 overflow-x-auto pb-1 border-b border-[var(--border-subtle)]">
@@ -312,7 +349,7 @@ export function App() {
             )}
             {tab === 'macro' && (
               <div className="space-y-8">
-                <MacroImpactSection data={data} dark={dark} />
+                <MacroImpactSection data={data} dark={dark} onAskMetric={openAskForMetric} />
                 <RiskAnalyticsSection data={data} dark={dark} onAskMetric={openAskForMetric} />
               </div>
             )}

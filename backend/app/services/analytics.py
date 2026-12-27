@@ -14,6 +14,7 @@ from sklearn.preprocessing import StandardScaler
 from app.models import sanitize_json
 from app.services.backtest import run_point_in_time_backtest
 from app.services.cache import get_cache
+from app.services.liquidity import get_liquidity_bundle
 from app.services.macro import get_macro_bundle
 from app.services.market_data import fetch_peer_pulse, fetch_stock_market_data
 from app.services.politicians import fetch_politician_trades
@@ -2044,10 +2045,64 @@ def _score_news_sentiment(news_items: list[dict[str, Any]]) -> tuple[list[dict[s
     }
 
 
+def _compute_stock_liquidity_sensitivity(
+    prices: list[dict[str, Any]],
+    monthly_net_liq: dict[str, float],
+    symbol: str,
+) -> dict[str, Any]:
+    if not prices or not monthly_net_liq:
+        return {"available": False}
+    try:
+        df_p = pd.DataFrame(prices)[["date", "close"]].copy()
+        df_p["dt"] = pd.to_datetime(df_p["date"])
+        df_p = df_p.set_index("dt").sort_index()
+        stock_m = df_p["close"].resample("ME").last().dropna()
+        stock_m.index = stock_m.index.strftime("%Y-%m")
+        cur_ym = datetime.now(timezone.utc).strftime("%Y-%m")
+        stock_ret = stock_m.pct_change() * 100.0
+        stock_ret = stock_ret[stock_ret.index < cur_ym].dropna()
+
+        liq_s = pd.Series(monthly_net_liq).sort_index()
+        liq_chg = liq_s.pct_change() * 100.0
+        liq_chg = liq_chg[liq_chg.index < cur_ym].dropna()
+
+        joined = pd.concat({"ret": stock_ret, "liq": liq_chg}, axis=1).dropna()
+        if len(joined) < 12 or joined["liq"].std() == 0:
+            return {"available": False}
+
+        corr = float(joined["ret"].corr(joined["liq"]))
+        slope, _, _, p_val, _ = stats.linregress(joined["liq"].values, joined["ret"].values)
+        if slope >= 2.0 and corr >= 0.2:
+            label = "High-beta liquidity beneficiary"
+        elif slope >= 0.7 and corr >= 0.1:
+            label = "Moderate liquidity tailwind"
+        elif slope <= -0.7 and corr <= -0.1:
+            label = "Counter-liquidity / defensive"
+        else:
+            label = "Low direct liquidity sensitivity"
+
+        return sanitize_json(
+            {
+                "available": True,
+                "n_months": int(len(joined)),
+                "corr_net_liq": round(corr, 2),
+                "beta_per_1pct_liq": round(float(slope), 2),
+                "p_value": round(float(p_val), 3),
+                "label": label,
+                "summary": (
+                    f"{symbol} moved {float(slope):+.2f}%/mo per +1% jump in US Net Liquidity "
+                    f"(corr {corr:+.2f}, p={float(p_val):.3f}, {len(joined)} completed months)."
+                ),
+            }
+        )
+    except Exception:
+        return {"available": False}
+
+
 def analyze_ticker(symbol: str, force_refresh: bool = False) -> dict[str, Any]:
     sym = symbol.upper().strip()
     cache = get_cache()
-    ck = f"analysis_v6_{sym}"
+    ck = f"analysis_v7_{sym}"
     if not force_refresh:
         cached = cache.get(ck)
         if cached:
@@ -2112,6 +2167,12 @@ def analyze_ticker(symbol: str, force_refresh: bool = False) -> dict[str, Any]:
     backtest = run_point_in_time_backtest(market["prices"], pit_filings, macro.get("monthly", []))
     monte_carlo = _compute_monte_carlo_cone(market["prices"], technicals["atr_stops"].get("balanced"))
     news_annotated, news_sentiment = _score_news_sentiment(market.get("news", []))
+    liq_raw = get_liquidity_bundle(effr_latest=macro.get("snapshot", {}).get("effr"), force_refresh=force_refresh)
+    stock_liq = _compute_stock_liquidity_sensitivity(market["prices"], liq_raw.get("monthly_net_liq", {}), sym)
+    liquidity_payload = {
+        **{k: v for k, v in liq_raw.items() if k != "monthly_net_liq"},
+        "stock_sensitivity": stock_liq,
+    }
 
     forward_eps = None
     if info.get("forward_pe") and info["forward_pe"] > 0:
@@ -2209,6 +2270,7 @@ def analyze_ticker(symbol: str, force_refresh: bool = False) -> dict[str, Any]:
                 },
             },
             "macro_analysis": macro_analysis,
+            "liquidity": liquidity_payload,
             "earnings_playbook": earnings_pb,
             "unclaimed_revenue": unclaimed,
             "peer_pulse": peer_pulse,
