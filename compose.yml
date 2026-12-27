@@ -1,0 +1,14 @@
+name: stocks
+services:
+  app:
+    build: .
+    image: exitlens:local
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8110:8000"
+    environment:
+      - EXITLENS_DATA_DIR=/app/data
+      - EXITLENS_STATIC_DIR=/app/static
+      - SEC_USER_AGENT=ExitLens/1.0 (contact@mehtaghar.com)
+    volumes:
+      - ./data:/app/data

@@ -1,0 +1,66 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --bg-canvas: #f6f4ef;
+  --bg-card: #ffffff;
+  --bg-subtle: #efece4;
+  --ink-primary: #1e293b;
+  --ink-muted: #64748b;
+  --border-subtle: rgba(30, 41, 59, 0.1);
+  --accent-gold: #c69749;
+  --accent-gold-soft: rgba(198, 151, 73, 0.14);
+}
+
+.dark {
+  --bg-canvas: #0b1120;
+  --bg-card: #131c31;
+  --bg-subtle: #1b2742;
+  --ink-primary: #f1f5f9;
+  --ink-muted: #94a3b8;
+  --border-subtle: rgba(148, 163, 184, 0.14);
+  --accent-gold: #e0b973;
+  --accent-gold-soft: rgba(224, 185, 115, 0.14);
+}
+
+html, body {
+  margin: 0;
+  padding: 0;
+  background-color: var(--bg-canvas);
+  color: var(--ink-primary);
+  font-family: "Inter", system-ui, -apple-system, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+.font-serif-display {
+  font-family: "Instrument Serif", Georgia, serif;
+}
+
+.font-mono-num {
+  font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.card-surface {
+  background-color: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+  border-radius: 1.25rem;
+  box-shadow: 0 2px 12px -4px rgba(15, 23, 42, 0.06);
+}
+
+.dark .card-surface {
+  box-shadow: 0 6px 24px -8px rgba(0, 0, 0, 0.45);
+}
+
+.subtle-surface {
+  background-color: var(--bg-subtle);
+  border: 1px solid var(--border-subtle);
+  border-radius: 0.9rem;
+}
+
+@media (max-width: 640px) {
+  .card-surface {
+    border-radius: 1rem;
+  }
+}

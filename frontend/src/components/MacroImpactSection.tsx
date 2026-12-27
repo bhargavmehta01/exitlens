@@ -1,0 +1,278 @@
+import React, { useMemo, useState } from 'react';
+import type * as echarts from 'echarts';
+import { Activity, Sparkles } from 'lucide-react';
+import type { AnalysisResponse, RegimeRow } from '../types';
+import { EChartBox } from './EChartBox';
+import { clsTone, fmtPct } from '../utils/format';
+
+interface Props {
+  data: AnalysisResponse;
+  dark: boolean;
+}
+
+export const MacroImpactSection: React.FC<Props> = ({ data, dark }) => {
+  const [regimeTab, setRegimeTab] = useState<'rate' | 'cpi' | 'vix'>('rate');
+  const ma = data.macro_analysis;
+
+  const textColor = dark ? '#94a3b8' : '#64748b';
+  const gridColor = dark ? 'rgba(148,163,184,0.12)' : 'rgba(30,41,59,0.08)';
+
+  const activeRegimes: RegimeRow[] = useMemo(() => {
+    if (!ma.available) return [];
+    if (regimeTab === 'rate') return ma.rate_regimes || [];
+    if (regimeTab === 'cpi') return ma.cpi_regimes || [];
+    return ma.vix_regimes || [];
+  }, [ma, regimeTab]);
+
+  const regimeChartOption = useMemo<echarts.EChartsOption>(() => {
+    return {
+      backgroundColor: 'transparent',
+      tooltip: {
+        trigger: 'axis',
+        axisPointer: { type: 'shadow' },
+        backgroundColor: dark ? '#0f172a' : '#ffffff',
+        borderColor: dark ? 'rgba(148,163,184,0.25)' : 'rgba(30,41,59,0.12)',
+        textStyle: { color: dark ? '#f1f5f9' : '#1e293b', fontSize: 12 },
+        formatter: (params: unknown) => {
+          const list = Array.isArray(params) ? params : [params];
+          const p = list[0] as { name: string; value: number; dataIndex: number };
+          const row = activeRegimes[p.dataIndex];
+          if (!row) return '';
+          return `<div><b>${row.regime}</b><br/>Annualized Return: <b>${fmtPct(row.ann_return_pct)}</b><br/>Median Month: ${fmtPct(row.median_monthly_pct)}<br/>Win Rate: ${row.win_rate_pct ?? '—'}% (${row.months} mo)</div>`;
+        },
+      },
+      grid: { left: 54, right: 20, top: 24, bottom: 42 },
+      xAxis: {
+        type: 'category',
+        data: activeRegimes.map((r) => r.regime),
+        axisLabel: { color: textColor, fontSize: 10, interval: 0 },
+        axisLine: { lineStyle: { color: gridColor } },
+      },
+      yAxis: {
+        type: 'value',
+        axisLabel: { color: textColor, fontSize: 10, formatter: '{value}%' },
+        splitLine: { lineStyle: { color: gridColor } },
+      },
+      series: [
+        {
+          name: 'Annualized Return %',
+          type: 'bar',
+          barMaxWidth: 52,
+          data: activeRegimes.map((r) => ({
+            value: r.ann_return_pct ?? 0,
+            itemStyle: {
+              color: (r.ann_return_pct ?? 0) >= 0 ? '#10b981' : '#e11d48',
+              borderRadius: (r.ann_return_pct ?? 0) >= 0 ? [6, 6, 0, 0] : [0, 0, 6, 6],
+            },
+          })),
+          label: {
+            show: true,
+            position: 'top',
+            formatter: (p: { value?: unknown }) => (typeof p.value === 'number' ? `${p.value > 0 ? '+' : ''}${p.value.toFixed(0)}%` : ''),
+            color: textColor,
+            fontSize: 11,
+            fontFamily: 'JetBrains Mono',
+          },
+        },
+      ],
+    };
+  }, [activeRegimes, dark, textColor, gridColor]);
+
+  const rollCorrOption = useMemo<echarts.EChartsOption>(() => {
+    const rc = ma.rolling_corr_10y || [];
+    return {
+      backgroundColor: 'transparent',
+      tooltip: {
+        trigger: 'axis',
+        backgroundColor: dark ? '#0f172a' : '#ffffff',
+        borderColor: dark ? 'rgba(148,163,184,0.25)' : 'rgba(30,41,59,0.12)',
+        textStyle: { color: dark ? '#f1f5f9' : '#1e293b', fontSize: 12 },
+      },
+      grid: { left: 46, right: 20, top: 22, bottom: 30 },
+      xAxis: {
+        type: 'category',
+        data: rc.map((x) => x.month),
+        axisLabel: { color: textColor, fontSize: 10 },
+        axisLine: { lineStyle: { color: gridColor } },
+      },
+      yAxis: {
+        type: 'value',
+        min: -1,
+        max: 1,
+        axisLabel: { color: textColor, fontSize: 10 },
+        splitLine: { lineStyle: { color: gridColor } },
+      },
+      series: [
+        {
+          name: '6M Rolling Corr vs Δ10Y Yield',
+          type: 'line',
+          data: rc.map((x) => x.corr_10y),
+          showSymbol: false,
+          lineStyle: { width: 2, color: '#6366f1' },
+          areaStyle: { color: 'rgba(99,102,241,0.15)' },
+          markLine: {
+            symbol: 'none',
+            silent: true,
+            data: [{ yAxis: 0, lineStyle: { color: textColor, type: 'dashed', opacity: 0.6 } }],
+          },
+        },
+      ],
+    };
+  }, [ma.rolling_corr_10y, dark, textColor, gridColor]);
+
+  if (!ma.available || !ma.snapshot || !ma.ols) {
+    return null;
+  }
+
+  const snap = ma.snapshot;
+  const ols = ma.ols;
+
+  return (
+    <section className="space-y-5">
+      <div>
+        <span className="text-[11px] uppercase tracking-[0.14em] text-[var(--accent-gold)] font-semibold">
+          02 · Macro, Rates &amp; Inflation Sensitivity
+        </span>
+        <h2 className="font-serif-display text-3xl sm:text-4xl text-[var(--ink-primary)] mt-0.5">
+          How Fed Rates, 10Y Yields &amp; CPI Move {data.symbol}
+        </h2>
+      </div>
+
+      {/* Live Macro Backdrop strip */}
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+        <MacroTile label="Fed Funds (EFFR)" value={snap.effr !== null ? `${snap.effr.toFixed(2)}%` : '—'} sub={snap.rate_regime} />
+        <MacroTile label="10Y Treasury" value={snap.us10y !== null ? `${snap.us10y.toFixed(2)}%` : '—'} sub={snap.us10y_3m_chg !== null ? `3M: ${snap.us10y_3m_chg > 0 ? '+' : ''}${snap.us10y_3m_chg.toFixed(2)}pp` : undefined} />
+        <MacroTile label="Headline CPI YoY" value={snap.cpi_yoy !== null ? `${snap.cpi_yoy.toFixed(2)}%` : '—'} sub={snap.cpi_regime} />
+        <MacroTile label="Core CPI YoY" value={snap.core_cpi_yoy !== null ? `${snap.core_cpi_yoy.toFixed(2)}%` : '—'} />
+        <MacroTile label="VIX Volatility" value={snap.vix !== null ? snap.vix.toFixed(1) : '—'} sub={snap.vix_regime} />
+        <MacroTile label="10Y–3M Curve" value={snap.yield_curve_10y_3m !== null ? `${snap.yield_curve_10y_3m > 0 ? '+' : ''}${snap.yield_curve_10y_3m.toFixed(2)}%` : '—'} sub={snap.yield_curve_10y_3m !== null && snap.yield_curve_10y_3m < 0 ? 'Inverted' : 'Positive slope'} />
+      </div>
+
+      {/* OLS Beta Cards */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <BetaCard
+          title="Market Beta (S&P 500)"
+          value={ols.beta_spx !== null ? `${ols.beta_spx.toFixed(2)}x` : '—'}
+          desc={`Model R² = ${ols.r_squared ?? '—'} across ${ols.n_months} monthly observations.`}
+        />
+        <BetaCard
+          title="10Y Yield Beta (+100 bps)"
+          value={ols.beta_10y_per_100bps !== null ? `${ols.beta_10y_per_100bps > 0 ? '+' : ''}${ols.beta_10y_per_100bps.toFixed(1)}%` : '—'}
+          tone={clsTone(ols.beta_10y_per_100bps)}
+          desc={`Market-adjusted monthly move per +1.0% jump in 10Y yield (p=${ols.p_10y ?? '—'}).`}
+        />
+        <BetaCard
+          title="Inflation Beta (+1 pp CPI)"
+          value={ols.beta_cpi_per_1pp !== null ? `${ols.beta_cpi_per_1pp > 0 ? '+' : ''}${ols.beta_cpi_per_1pp.toFixed(1)}%` : '—'}
+          tone={clsTone(ols.beta_cpi_per_1pp)}
+          desc={`Monthly excess move per +1.0 pp jump in CPI YoY (p=${ols.p_cpi ?? '—'}).`}
+        />
+        <BetaCard
+          title="Raw Corr. vs EFFR / CPI"
+          value={`${ma.correlations?.d_effr?.toFixed(2) ?? '—'} / ${ma.correlations?.d_cpi?.toFixed(2) ?? '—'}`}
+          desc={`Corr. vs VIX: ${ma.correlations?.vix?.toFixed(2) ?? '—'} · vs S&P 500: ${ma.correlations?.spx?.toFixed(2) ?? '—'}`}
+        />
+      </div>
+
+      {/* Charts: Regime Matrix & Rolling Correlation */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+        <div className="lg:col-span-7 card-surface p-5 sm:p-6">
+          <div className="flex items-center justify-between flex-wrap gap-2 mb-3">
+            <div>
+              <h3 className="font-serif-display text-2xl text-[var(--ink-primary)]">Performance by Macro Regime</h3>
+              <p className="text-xs text-[var(--ink-muted)]">5Y historical annualized returns &amp; win rate across regimes</p>
+            </div>
+            <div className="inline-flex rounded-lg bg-[var(--bg-subtle)] p-0.5 border border-[var(--border-subtle)] text-xs">
+              {([
+                ['rate', 'Rate Regime'],
+                ['cpi', 'CPI Regime'],
+                ['vix', 'VIX Regime'],
+              ] as const).map(([k, lbl]) => (
+                <button
+                  key={k}
+                  onClick={() => setRegimeTab(k)}
+                  className={`px-2.5 py-1 rounded-md cursor-pointer ${
+                    regimeTab === k ? 'bg-[var(--bg-card)] text-[var(--ink-primary)] font-semibold shadow-sm' : 'text-[var(--ink-muted)]'
+                  }`}
+                >
+                  {lbl}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <EChartBox option={regimeChartOption} height={260} />
+
+          <div className="mt-3 overflow-x-auto">
+            <table className="w-full text-xs">
+              <thead>
+                <tr className="text-[10px] uppercase tracking-wider text-[var(--ink-muted)] border-b border-[var(--border-subtle)]">
+                  <th className="text-left py-2 pr-2">Regime</th>
+                  <th className="text-right py-2 px-2">Months</th>
+                  <th className="text-right py-2 px-2">Ann. Return</th>
+                  <th className="text-right py-2 px-2">Median Mo</th>
+                  <th className="text-right py-2 pl-2">Win Rate</th>
+                </tr>
+              </thead>
+              <tbody>
+                {activeRegimes.map((r) => (
+                  <tr key={r.regime} className="border-b last:border-b-0 border-[var(--border-subtle)]">
+                    <td className="py-2 pr-2 font-medium text-[var(--ink-primary)]">{r.regime}</td>
+                    <td className="py-2 px-2 text-right font-mono-num text-[var(--ink-muted)]">{r.months}</td>
+                    <td className={`py-2 px-2 text-right font-mono-num font-semibold ${clsTone(r.ann_return_pct)}`}>{fmtPct(r.ann_return_pct)}</td>
+                    <td className={`py-2 px-2 text-right font-mono-num ${clsTone(r.median_monthly_pct)}`}>{fmtPct(r.median_monthly_pct)}</td>
+                    <td className="py-2 pl-2 text-right font-mono-num text-[var(--ink-primary)]">{r.win_rate_pct !== null ? `${r.win_rate_pct.toFixed(0)}%` : '—'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div className="lg:col-span-5 flex flex-col gap-5">
+          <div className="card-surface p-5 sm:p-6">
+            <div className="flex items-center gap-2 mb-1">
+              <Activity className="w-4 h-4 text-indigo-500" />
+              <h3 className="font-serif-display text-2xl text-[var(--ink-primary)]">6M Rolling Rate Correlation</h3>
+            </div>
+            <p className="text-xs text-[var(--ink-muted)] mb-2">
+              Below 0 = stock drops when 10Y yields jump · Above 0 = benefits from rising yields
+            </p>
+            <EChartBox option={rollCorrOption} height={220} />
+          </div>
+
+          <div className="card-surface p-5 sm:p-6 flex-1">
+            <div className="flex items-center gap-2 mb-3">
+              <Sparkles className="w-4 h-4 text-[var(--accent-gold)]" />
+              <h3 className="font-serif-display text-2xl text-[var(--ink-primary)]">Derived Macro Patterns</h3>
+            </div>
+            <ul className="space-y-2.5 text-xs leading-relaxed text-[var(--ink-muted)]">
+              {(ma.derived_patterns || []).map((pat, i) => (
+                <li key={i} className="flex gap-2">
+                  <span className="text-[var(--accent-gold)] font-bold mt-0.5">•</span>
+                  <span>{pat}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+};
+
+const MacroTile: React.FC<{ label: string; value: string; sub?: string }> = ({ label, value, sub }) => (
+  <div className="card-surface px-4 py-3">
+    <div className="text-[10px] uppercase tracking-wider text-[var(--ink-muted)]">{label}</div>
+    <div className="font-mono-num text-xl font-semibold text-[var(--ink-primary)] mt-0.5">{value}</div>
+    {sub && <div className="text-[10px] text-[var(--ink-muted)] truncate">{sub}</div>}
+  </div>
+);
+
+const BetaCard: React.FC<{ title: string; value: string; desc: string; tone?: string }> = ({ title, value, desc, tone }) => (
+  <div className="card-surface p-4 flex flex-col gap-1">
+    <div className="text-[10px] uppercase tracking-wider text-[var(--ink-muted)] font-semibold">{title}</div>
+    <div className={`font-mono-num text-2xl font-bold ${tone || 'text-[var(--ink-primary)]'}`}>{value}</div>
+    <div className="text-[11px] text-[var(--ink-muted)] leading-snug">{desc}</div>
+  </div>
+);

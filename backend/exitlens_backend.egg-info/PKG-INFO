@@ -1,0 +1,15 @@
+Metadata-Version: 2.4
+Name: exitlens-backend
+Version: 0.1.0
+Summary: ExitLens backend: business models, macro sensitivity, earnings & sell-timing analyzer
+Requires-Python: >=3.11
+Requires-Dist: fastapi>=0.115.0
+Requires-Dist: uvicorn[standard]>=0.32.0
+Requires-Dist: yfinance>=0.2.50
+Requires-Dist: httpx>=0.27.0
+Requires-Dist: pandas>=2.2.0
+Requires-Dist: numpy>=1.26.0
+Requires-Dist: scipy>=1.13.0
+Requires-Dist: pydantic>=2.8.0
+Provides-Extra: dev
+Requires-Dist: pytest>=8.3.0; extra == "dev"
