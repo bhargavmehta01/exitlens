@@ -1,4 +1,4 @@
-import type { AnalysisResponse, AuthUser, CompareItem, PortfolioDashboard, RecentCongressResponse, SchwabStatus, SearchResult, TopBuysResponse, TrendingResponse } from './types';
+import type { AnalysisResponse, AuthUser, CompareItem, PortfolioDashboard, RecentCongressResponse, SchwabStatus, SearchResult, TopBuysResponse, TrendingResponse, WspRecipe, WspRunResponse, WspStatusResponse } from './types';
 
 export async function searchStocks(query: string): Promise<SearchResult[]> {
   const q = query.trim();
@@ -183,4 +183,35 @@ export async function syncSchwabConnection(id: number): Promise<{ synced_account
 
 export async function deleteSchwabConnection(id: number): Promise<void> {
   await fetch(`/api/schwab/connections/${id}`, { method: 'DELETE', credentials: 'include' });
+}
+
+// --- Real FinBERT Weight-Space Programming (WSP) ---
+export async function fetchWspStatus(): Promise<WspStatusResponse> {
+  const res = await fetch('/api/wsp/status', { credentials: 'include' });
+  if (!res.ok) throw new Error('Failed to load FinBERT WSP status');
+  return res.json();
+}
+
+export async function runWspFinbert(payload: Partial<WspRecipe> & { symbol?: string; custom_text?: string }): Promise<WspRunResponse> {
+  const res = await fetch('/api/wsp/finbert/run', {
+    method: 'POST',
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  const d = await res.json();
+  if (!res.ok) throw new Error(d.detail || 'FinBERT WSP run failed');
+  return d;
+}
+
+export async function saveWspPatch(patch: WspRecipe): Promise<WspStatusResponse> {
+  const res = await fetch('/api/wsp/patch', {
+    method: 'POST',
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(patch),
+  });
+  const d = await res.json();
+  if (!res.ok) throw new Error(d.detail || 'Sign in to save an active WSP patch');
+  return d;
 }

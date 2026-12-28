@@ -1,231 +1,279 @@
-import React, { useMemo, useState } from 'react';
-import { Cpu, RotateCcw } from 'lucide-react';
-import type { AnalysisResponse } from '../types';
+import React, { useEffect, useRef, useState } from 'react';
+import { Cpu, Loader2, Play, RotateCcw, Upload, CheckCircle2, AlertTriangle } from 'lucide-react';
+import { fetchWspStatus, runWspFinbert, saveWspPatch } from '../api';
+import type { AnalysisResponse, WspRecipe, WspRunResponse, WspStatusResponse } from '../types';
 import { InfoTip } from './InfoTip';
 
 interface Props {
   data: AnalysisResponse;
 }
 
-const FEATURE_NAMES = [
-  'Valuation',
-  'Moat / COGS',
-  'Accounting / F',
-  'Order Book / RPO',
-  '52W × Quality',
-  'RSI / Trend',
-  'ML Anomalies',
-  'Insiders / Cong.',
-  'Rate Regime',
-  'US Net Liq.',
-];
+const DEFAULT_HEADS = Array.from({ length: 12 }, () => 1.0);
 
-const NEURON_NAMES = [
-  'Quality Compounder',
-  'Valuation Stretch',
-  'Flow & Catalyst',
-  'Macro / Liquidity',
-];
-
-interface PolicyWeights {
-  name: string;
-  desc: string;
-  // W1: 4 x 10
-  w1: number[][];
-  // W2: 2 x 4 ([Buy, Sell])
-  w2: number[][];
-}
-
-const PRESETS: Record<string, PolicyWeights> = {
-  balanced: {
-    name: 'Balanced Default',
-    desc: 'Even weighting across quality, valuation, flow, and macro liquidity.',
-    w1: [
-      [0.0, 0.7, 0.6, 0.7, 0.4, 0.0, 0.1, 0.2, 0.0, 0.0],
-      [-0.8, -0.1, -0.2, -0.2, -0.5, -0.5, 0.0, 0.0, 0.0, 0.0],
-      [0.0, 0.0, 0.0, 0.3, 0.3, 0.4, 0.6, 0.7, 0.0, 0.0],
-      [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.6, 0.7],
-    ],
-    w2: [
-      [0.85, 0.65, 0.55, 0.45],
-      [-0.65, -0.85, -0.45, -0.40],
-    ],
+const PRESETS: Record<string, { label: string; desc: string; recipe: WspRecipe }> = {
+  baseline: {
+    label: 'Baseline FinBERT',
+    desc: 'Exact unmodified ProsusAI/finbert (109.5M params) weights.',
+    recipe: {
+      name: 'Baseline FinBERT',
+      alpha_early: 1.0,
+      alpha_mid: 1.0,
+      alpha_late: 1.0,
+      head_scales_l11: [...DEFAULT_HEADS],
+      svd_top_k: 3,
+      risk_axis_gain: 1.0,
+      source: 'preset',
+    },
   },
-  buffett: {
-    name: 'Buffett Quality',
-    desc: 'Amplifies Quality Compounder & Valuation neurons; suppresses short-term RSI & flow noise.',
-    w1: [
-      [0.2, 0.95, 0.9, 0.75, 0.5, 0.0, 0.0, 0.1, 0.0, 0.0],
-      [-0.9, -0.2, -0.3, -0.1, -0.3, 0.0, 0.0, 0.0, 0.0, 0.0],
-      [0.0, 0.0, 0.0, 0.1, 0.0, 0.0, 0.0, 0.3, 0.0, 0.0],
-      [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.2, 0.2],
-    ],
-    w2: [
-      [1.25, 0.75, 0.15, 0.15],
-      [-1.1, -0.85, -0.1, -0.1],
-    ],
+  risk_officer: {
+    label: 'Risk-Officer Patch',
+    desc: 'Amplifies late-layer financial task vector (1.30×) & negative risk hyperplane (1.45×) to catch subtle downside cues.',
+    recipe: {
+      name: 'Risk-Officer Patch',
+      alpha_early: 1.0,
+      alpha_mid: 1.15,
+      alpha_late: 1.3,
+      head_scales_l11: [1.0, 1.0, 1.25, 1.0, 1.0, 1.0, 1.25, 1.0, 1.0, 1.0, 1.0, 1.0],
+      svd_top_k: 3,
+      risk_axis_gain: 1.45,
+      source: 'preset',
+    },
   },
-  howell: {
-    name: 'Howell Liquidity',
-    desc: 'Zero-gradient patch boosting Macro / Net Liquidity & flow neurons for cycle-aware tilts.',
-    w1: [
-      [0.0, 0.4, 0.35, 0.4, 0.2, 0.0, 0.2, 0.1, 0.0, 0.0],
-      [-0.5, 0.0, 0.0, 0.0, -0.3, -0.4, 0.0, 0.0, 0.0, 0.0],
-      [0.0, 0.0, 0.0, 0.2, 0.3, 0.5, 0.7, 0.4, 0.0, 0.0],
-      [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.8, 1.0],
-    ],
-    w2: [
-      [0.45, 0.4, 0.6, 1.2],
-      [-0.3, -0.5, -0.5, -1.15],
-    ],
+  sec_hedging: {
+    label: 'SEC 10-Q Hedging Focus',
+    desc: 'Boosts mid-to-late semantic layers + ablates noisy peripheral heads (H0, H11) with Rank-2 denoised classifier SVD.',
+    recipe: {
+      name: 'SEC 10-Q Hedging Focus',
+      alpha_early: 0.9,
+      alpha_mid: 1.25,
+      alpha_late: 1.35,
+      head_scales_l11: [0.0, 1.0, 1.0, 1.5, 1.0, 1.0, 1.0, 1.5, 1.0, 1.0, 1.0, 0.0],
+      svd_top_k: 2,
+      risk_axis_gain: 1.35,
+      source: 'preset',
+    },
   },
-  graham: {
-    name: 'Graham Deep Value',
-    desc: 'Heavily penalizes rich multiples & weak balance sheets; demands wide margin of safety.',
-    w1: [
-      [0.3, 0.5, 0.9, 0.3, 0.2, 0.0, 0.0, 0.2, 0.0, 0.0],
-      [-1.0, 0.0, -0.4, -0.2, -0.6, -0.4, 0.0, 0.0, 0.0, 0.0],
-      [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.4, 0.0, 0.0],
-      [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.3, 0.2],
-    ],
-    w2: [
-      [0.85, 1.25, 0.2, 0.2],
-      [-0.7, -1.35, -0.15, -0.15],
-    ],
-  },
-  anti_chase: {
-    name: 'Anti-Chasing Pruner',
-    desc: 'Surgically zeros out momentum chasing and amplifies Sell sensitivity when stretched.',
-    w1: [
-      [0.0, 0.65, 0.6, 0.65, 0.1, 0.0, 0.0, 0.2, 0.0, 0.0],
-      [-0.95, 0.0, -0.2, -0.2, -0.9, -0.9, 0.0, 0.0, 0.0, 0.0],
-      [0.0, 0.0, 0.0, 0.2, 0.0, -0.3, 0.3, 0.6, 0.0, 0.0],
-      [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.4, 0.5],
-    ],
-    w2: [
-      [0.7, 0.9, 0.25, 0.3],
-      [-0.5, -1.3, -0.35, -0.35],
-    ],
+  despecialized: {
+    label: 'De-Specialized Check (α=0.35)',
+    desc: 'Rolls late layers 65% back toward base bert-base-uncased to verify how much financial task knowledge lives in L8–L11.',
+    recipe: {
+      name: 'De-Specialized Check (α=0.35)',
+      alpha_early: 0.85,
+      alpha_mid: 0.6,
+      alpha_late: 0.35,
+      head_scales_l11: [...DEFAULT_HEADS],
+      svd_top_k: 3,
+      risk_axis_gain: 1.0,
+      source: 'preset',
+    },
   },
 };
 
-function clamp(v: number, lo = -1, hi = 1): number {
-  return Math.max(lo, Math.min(hi, v));
+function labelBadge(lbl: string): string {
+  if (lbl === 'positive') return 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30';
+  if (lbl === 'negative') return 'bg-rose-500/15 text-rose-700 dark:text-rose-300 border-rose-500/30';
+  return 'bg-slate-500/15 text-slate-700 dark:text-slate-300 border-slate-500/30';
 }
 
-function extractFeatures(d: AnalysisResponse): number[] {
-  const moat = d.business_model.competitive_moat;
-  const valBand = (d.valuation_bands?.available ? d.valuation_bands.current_percentile : null) ?? 50;
-  const valFeat = clamp(((50 - valBand) / 50) + (moat.peer_pe_premium_flag ? -0.35 : 0.1));
-
-  const moatFeat =
-    moat.cost_verdict === 'advantage' ? 0.75 : moat.cost_verdict === 'disadvantage' ? -0.6 : 0.1;
-
-  const accScore = d.accounting?.score_100 ?? 50;
-  const accFeat = clamp((accScore - 50) / 40);
-
-  const rpoFeat =
-    d.unclaimed_revenue.verdict === 'building' ? 0.8 : d.unclaimed_revenue.verdict === 'decelerating' ? -0.7 : 0.05;
-
-  const q52 = d.high_52w_synthesis.quadrant;
-  const h52Feat =
-    q52 === 'value_pullback' ? 0.85 : q52 === 'healthy_breakout' ? 0.3 : q52 === 'stretched_caution' ? -0.7 : q52 === 'falling_knife' ? -0.55 : 0.0;
-
-  const rsi = d.technicals.rsi14 ?? 50;
-  const rsiFeat = clamp((50 - rsi) / 28);
-
-  const anomKind = d.anomalies?.latest_kind;
-  const anomFeat =
-    d.anomalies?.recent_count_30d > 0
-      ? anomKind === 'accumulation' ? 0.65 : anomKind === 'distribution' ? -0.65 : -0.15
-      : 0.0;
-
-  const insSig = d.insiders.signal;
-  const polSig = d.politicians?.signal;
-  let catFeat = insSig === 'cluster_buying' ? 0.8 : insSig === 'net_buying' ? 0.45 : insSig === 'cluster_selling' ? -0.65 : insSig === 'net_selling' ? -0.25 : 0.0;
-  if (polSig === 'bipartisan_buying') catFeat += 0.25;
-  if (polSig === 'bipartisan_selling') catFeat -= 0.2;
-  catFeat = clamp(catFeat);
-
-  const rateReg = d.macro_analysis?.snapshot?.rate_regime || '';
-  const matchR = (d.macro_analysis?.rate_regimes || []).find((r) => r.regime.startsWith(rateReg.split(' ')[0]));
-  const rateFeat = matchR?.median_monthly_pct != null ? clamp(matchR.median_monthly_pct / 5) : 0.0;
-
-  const liqScore = d.liquidity?.score_100 ?? 50;
-  const liqFeat = clamp((liqScore - 50) / 35);
-
-  return [valFeat, moatFeat, accFeat, rpoFeat, h52Feat, rsiFeat, anomFeat, catFeat, rateFeat, liqFeat];
-}
-
-function forwardPass(x: number[], w1: number[][], w2: number[][]) {
-  const hidden = w1.map((row) => {
-    const z = row.reduce((acc, w, j) => acc + w * (x[j] ?? 0), 0);
-    return Math.tanh(z);
-  });
-  const buyRaw = w2[0].reduce((acc, w, j) => acc + w * hidden[j], 0);
-  const sellRaw = w2[1].reduce((acc, w, j) => acc + w * hidden[j], 0);
-  const buy = Math.round(Math.max(0, Math.min(100, 50 + 28 * buyRaw)));
-  const sell = Math.round(Math.max(0, Math.min(100, 50 + 28 * sellRaw)));
-  const zone =
-    sell >= 72 ? 'High-Conviction Exit Review' :
-    sell >= 60 ? 'Consider Partial Trim' :
-    buy >= 68 && sell < 48 ? 'Strong Buy Zone' :
-    buy >= 58 && sell < 54 ? 'Accumulate' :
-    'Hold / Monitor';
-  return { hidden, buy, sell, zone };
+function fmtParams(n: number): string {
+  if (n >= 1e6) return `${(n / 1e6).toFixed(2)}M`;
+  if (n >= 1e3) return `${(n / 1e3).toFixed(1)}K`;
+  return String(n);
 }
 
 export const WeightSpacePolicyLab: React.FC<Props> = ({ data }) => {
-  const [presetKey, setPresetKey] = useState<string>('balanced');
-  const [w2, setW2] = useState<number[][]>(() => PRESETS.balanced.w2.map((r) => [...r]));
-  const [w1, setW1] = useState<number[][]>(() => PRESETS.balanced.w1.map((r) => [...r]));
+  const [status, setStatus] = useState<WspStatusResponse | null>(null);
+  const [presetKey, setPresetKey] = useState<string>('risk_officer');
+  const [recipe, setRecipe] = useState<WspRecipe>(() => ({
+    ...PRESETS.risk_officer.recipe,
+    head_scales_l11: [...PRESETS.risk_officer.recipe.head_scales_l11],
+  }));
+  const [customText, setCustomText] = useState('');
+  const [running, setRunning] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [result, setResult] = useState<WspRunResponse | null>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
 
-  const x = useMemo(() => extractFeatures(data), [data]);
-  const baseOut = useMemo(() => forwardPass(x, PRESETS.balanced.w1, PRESETS.balanced.w2), [x]);
-  const curOut = useMemo(() => forwardPass(x, w1, w2), [x, w1, w2]);
+  useEffect(() => {
+    let alive = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const poll = async () => {
+      try {
+        const s = await fetchWspStatus();
+        if (!alive) return;
+        setStatus(s);
+        if (s.status === 'warming_up' || s.status === 'idle') {
+          timer = setTimeout(poll, 5000);
+        }
+      } catch {
+        // non-blocking
+      }
+    };
+    poll();
+    return () => {
+      alive = false;
+      if (timer) clearTimeout(timer);
+    };
+  }, []);
 
   const applyPreset = (key: string) => {
     setPresetKey(key);
-    setW1(PRESETS[key].w1.map((r) => [...r]));
-    setW2(PRESETS[key].w2.map((r) => [...r]));
+    setRecipe({
+      ...PRESETS[key].recipe,
+      head_scales_l11: [...PRESETS[key].recipe.head_scales_l11],
+    });
+    setNotice(null);
   };
 
-  const updateW2 = (outIdx: number, hIdx: number, val: number) => {
+  const cycleHead = (idx: number) => {
     setPresetKey('custom');
-    setW2((prev) => prev.map((r, i) => (i === outIdx ? r.map((c, j) => (j === hIdx ? val : c)) : r)));
+    setRecipe((prev) => {
+      const cur = prev.head_scales_l11[idx] ?? 1.0;
+      const nextVal = Math.abs(cur - 1.0) < 0.05 ? 1.5 : cur > 1.2 ? 0.0 : 1.0;
+      const arr = [...prev.head_scales_l11];
+      arr[idx] = nextVal;
+      return { ...prev, name: 'Custom WSP Patch', head_scales_l11: arr };
+    });
   };
 
-  const cellBg = (w: number) => {
-    if (w > 0.05) return `rgba(16, 185, 129, ${Math.min(0.65, Math.abs(w) * 0.65)})`;
-    if (w < -0.05) return `rgba(244, 63, 94, ${Math.min(0.65, Math.abs(w) * 0.65)})`;
-    return 'transparent';
+  const handleRun = async () => {
+    setRunning(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await runWspFinbert({
+        symbol: data.symbol,
+        name: recipe.name,
+        alpha_early: recipe.alpha_early,
+        alpha_mid: recipe.alpha_mid,
+        alpha_late: recipe.alpha_late,
+        head_scales_l11: recipe.head_scales_l11,
+        svd_top_k: recipe.svd_top_k,
+        risk_axis_gain: recipe.risk_axis_gain,
+        custom_text: customText.trim() || undefined,
+      });
+      setResult(res);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Unable to execute FinBERT weight surgery.');
+    } finally {
+      setRunning(false);
+    }
   };
+
+  const handleImportJson = async (ev: React.ChangeEvent<HTMLInputElement>) => {
+    const file = ev.target.files?.[0];
+    ev.target.value = '';
+    if (!file) return;
+    setError(null);
+    setNotice(null);
+    try {
+      const parsed = JSON.parse(await file.text()) as WspRecipe;
+      const merged: WspRecipe = {
+        name: parsed.name || 'Colab Calibrated Patch',
+        alpha_early: Number(parsed.alpha_early ?? 1.0),
+        alpha_mid: Number(parsed.alpha_mid ?? 1.0),
+        alpha_late: Number(parsed.alpha_late ?? 1.0),
+        head_scales_l11:
+          Array.isArray(parsed.head_scales_l11) && parsed.head_scales_l11.length === 12
+            ? parsed.head_scales_l11.map(Number)
+            : [...DEFAULT_HEADS],
+        svd_top_k: Number(parsed.svd_top_k ?? 3),
+        risk_axis_gain: Number(parsed.risk_axis_gain ?? 1.0),
+        source: parsed.source || 'colab',
+        oos_dir_acc_pct: parsed.oos_dir_acc_pct ?? null,
+        oos_ic: parsed.oos_ic ?? null,
+        baseline_dir_acc_pct: parsed.baseline_dir_acc_pct ?? null,
+        baseline_ic: parsed.baseline_ic ?? null,
+        calibrated_at: parsed.calibrated_at ?? null,
+        notes: parsed.notes ?? null,
+      };
+      setPresetKey('custom');
+      setRecipe(merged);
+      try {
+        const updated = await saveWspPatch(merged);
+        setStatus(updated);
+        setNotice(`Imported & saved "${merged.name}" as the live ExitLens FinBERT patch.`);
+      } catch {
+        setNotice(`Loaded "${merged.name}" into sliders for live preview (sign in to save as server default).`);
+      }
+    } catch {
+      setError('Invalid JSON patch file. Export wsp_patch.json from the Colab notebook.');
+    }
+  };
+
+  const maxLayerDelta = result
+    ? Math.max(0.001, ...result.diagnostics.layer_l2_deltas)
+    : 1;
 
   return (
     <div className="card-surface p-5 sm:p-6 space-y-4">
+      {/* Header & Model Status */}
       <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-2">
         <div>
           <div className="flex items-center gap-2 flex-wrap">
             <Cpu className="w-4 h-4 text-[var(--accent-gold)]" />
             <h3 className="font-serif-display text-2xl sm:text-3xl text-[var(--ink-primary)]">
-              Weight-Space Programming (WSP) Policy Lab
+              Real FinBERT Weight-Space Programming Lab
               <InfoTip id="wsp_policy" symbol={data.symbol} />
             </h3>
           </div>
           <p className="text-xs text-[var(--ink-muted)] mt-0.5">
-            Inspect &amp; surgically patch a 2-layer tanh neural policy (10 live signals → 4 latent neurons → Buy/Sell) with zero retraining
+            Direct zero-gradient tensor surgery on <span className="font-mono text-[var(--ink-primary)]">ProsusAI/finbert</span> (109.5M params) vs <span className="font-mono">bert-base-uncased</span> task vector · Layer-11 12-head attention · Classifier SVD
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => applyPreset('balanced')}
-          className="px-2.5 py-1 rounded-lg text-[11px] border border-[var(--border-subtle)] bg-[var(--bg-subtle)] text-[var(--ink-muted)] hover:text-[var(--ink-primary)] inline-flex items-center gap-1 cursor-pointer self-start"
-        >
-          <RotateCcw className="w-3 h-3" /> Reset Weights
-        </button>
+
+        <div className="flex items-center gap-2 flex-wrap self-start">
+          {status?.status === 'ready' ? (
+            <span className="px-2.5 py-1 rounded-full text-[11px] font-medium border border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 inline-flex items-center gap-1">
+              <CheckCircle2 className="w-3 h-3" /> Real Weights Ready ({fmtParams(status.params_total)})
+            </span>
+          ) : status?.status === 'error' ? (
+            <span className="px-2.5 py-1 rounded-full text-[11px] font-medium border border-rose-500/30 bg-rose-500/10 text-rose-700 dark:text-rose-300 inline-flex items-center gap-1">
+              <AlertTriangle className="w-3 h-3" /> Load Error
+            </span>
+          ) : (
+            <span className="px-2.5 py-1 rounded-full text-[11px] font-medium border border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300 inline-flex items-center gap-1">
+              <Loader2 className="w-3 h-3 animate-spin" /> Loading FinBERT…
+            </span>
+          )}
+          <input ref={fileRef} type="file" accept=".json,application/json" className="hidden" onChange={handleImportJson} />
+          <button
+            type="button"
+            onClick={() => fileRef.current?.click()}
+            className="px-2.5 py-1 rounded-lg text-[11px] border border-[var(--border-subtle)] bg-[var(--bg-subtle)] text-[var(--ink-primary)] hover:border-[var(--accent-gold)] inline-flex items-center gap-1 cursor-pointer"
+          >
+            <Upload className="w-3 h-3" /> Import Colab Patch
+          </button>
+          <button
+            type="button"
+            onClick={() => applyPreset('baseline')}
+            className="px-2.5 py-1 rounded-lg text-[11px] border border-[var(--border-subtle)] bg-[var(--bg-subtle)] text-[var(--ink-muted)] hover:text-[var(--ink-primary)] inline-flex items-center gap-1 cursor-pointer"
+          >
+            <RotateCcw className="w-3 h-3" /> Reset
+          </button>
+        </div>
       </div>
 
-      {/* 1-Click Zero-Gradient WSP Patches */}
+      {/* Live Active Patch Notice */}
+      {status?.active_patch && (
+        <div className="subtle-surface px-3.5 py-2 text-[11px] flex flex-wrap items-center justify-between gap-2 text-[var(--ink-muted)]">
+          <span>
+            Live server patch: <strong className="text-[var(--ink-primary)]">{status.active_patch.name}</strong>
+            {' '}· α=({status.active_patch.alpha_early.toFixed(2)}, {status.active_patch.alpha_mid.toFixed(2)}, {status.active_patch.alpha_late.toFixed(2)})
+            {' '}· SVD Rank {status.active_patch.svd_top_k} · Risk-Axis {status.active_patch.risk_axis_gain.toFixed(2)}×
+          </span>
+          {data.wsp_neural?.available ? (
+            <span className="font-mono text-emerald-700 dark:text-emerald-300">
+              {data.symbol} active: News {data.wsp_neural.news_score_100 ?? '—'} · 10-Q Risk {data.wsp_neural.filing_risk_100 ?? '—'}%
+            </span>
+          ) : (
+            <span className="font-mono">Task vector: {status.task_vector_ready ? 'ready (safetensors)' : 'building…'}</span>
+          )}
+        </div>
+      )}
+
+      {/* 1-Click Real Weight Presets */}
       <div className="flex flex-wrap gap-1.5">
         {Object.entries(PRESETS).map(([k, p]) => (
           <button
@@ -239,111 +287,288 @@ export const WeightSpacePolicyLab: React.FC<Props> = ({ data }) => {
                 : 'bg-[var(--bg-subtle)] text-[var(--ink-muted)] border-[var(--border-subtle)] hover:text-[var(--ink-primary)]'
             }`}
           >
-            {p.name}
+            {p.label}
           </button>
         ))}
       </div>
 
-      {/* Patched Output vs Baseline */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
-        <div className="subtle-surface p-3.5">
-          <div className="text-[10px] uppercase tracking-wider text-[var(--ink-muted)]">Patched Policy Output</div>
-          <div className="font-mono-num text-2xl font-bold mt-0.5">
-            <span className="text-emerald-600 dark:text-emerald-400">B {curOut.buy}</span>
-            <span className="text-[var(--ink-muted)] mx-1.5">/</span>
-            <span className="text-rose-600 dark:text-rose-400">S {curOut.sell}</span>
+      {/* Real PyTorch Controls */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div className="subtle-surface p-4 space-y-3">
+          <div className="text-[11px] uppercase tracking-wider font-semibold text-[var(--ink-primary)]">
+            1. Task-Vector Arithmetic (τ = W_finbert − W_bert-base)
           </div>
-          <div className="text-[11px] font-semibold text-[var(--ink-primary)] mt-0.5">{curOut.zone}</div>
+          {[
+            { key: 'alpha_early' as const, label: 'Layers 0–3 (Lexical / Syntax)' },
+            { key: 'alpha_mid' as const, label: 'Layers 4–7 (Financial Phrases)' },
+            { key: 'alpha_late' as const, label: 'Layers 8–11 + Pooler (Sentiment / Tone)' },
+          ].map((s) => (
+            <div key={s.key} className="space-y-1">
+              <div className="flex justify-between text-xs">
+                <span className="text-[var(--ink-muted)]">{s.label}</span>
+                <span className="font-mono font-semibold text-[var(--ink-primary)]">{recipe[s.key].toFixed(2)}×</span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={1.6}
+                step={0.05}
+                value={recipe[s.key]}
+                onChange={(e) => {
+                  setPresetKey('custom');
+                  setRecipe((prev) => ({ ...prev, name: 'Custom WSP Patch', [s.key]: Number(e.target.value) }));
+                }}
+                className="w-full accent-amber-600 cursor-pointer"
+              />
+            </div>
+          ))}
         </div>
-        <div className="subtle-surface p-3.5">
-          <div className="text-[10px] uppercase tracking-wider text-[var(--ink-muted)]">Delta vs Balanced Weights</div>
-          <div className="font-mono-num text-xl font-semibold mt-1">
-            Buy: {curOut.buy - baseOut.buy >= 0 ? '+' : ''}{curOut.buy - baseOut.buy} · Sell: {curOut.sell - baseOut.sell >= 0 ? '+' : ''}{curOut.sell - baseOut.sell}
+
+        <div className="subtle-surface p-4 space-y-3">
+          <div className="text-[11px] uppercase tracking-wider font-semibold text-[var(--ink-primary)]">
+            2. Layer-11 Attention Heads &amp; Classifier Hyperplane
           </div>
-          <div className="text-[10px] text-[var(--ink-muted)] mt-0.5">Baseline: B{baseOut.buy} / S{baseOut.sell} ({baseOut.zone})</div>
+          <div className="grid grid-cols-6 gap-1.5">
+            {recipe.head_scales_l11.map((val, idx) => {
+              const cls =
+                val === 0
+                  ? 'bg-rose-500/20 text-rose-700 dark:text-rose-300 border-rose-500/40'
+                  : val > 1.2
+                  ? 'bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border-emerald-500/40'
+                  : 'bg-[var(--bg-card)] text-[var(--ink-muted)] border-[var(--border-subtle)]';
+              return (
+                <button
+                  key={idx}
+                  type="button"
+                  onClick={() => cycleHead(idx)}
+                  title="Click to cycle: 1.0× Normal → 1.5× Boost → 0.0× Ablated"
+                  className={`py-1 rounded-md border text-[10px] font-mono cursor-pointer transition ${cls}`}
+                >
+                  H{idx} {val === 0 ? '0×' : `${val.toFixed(1)}×`}
+                </button>
+              );
+            })}
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+            <div>
+              <div className="flex justify-between text-xs mb-1">
+                <span className="text-[var(--ink-muted)]">Risk-Axis Gain</span>
+                <span className="font-mono font-semibold text-[var(--ink-primary)]">{recipe.risk_axis_gain.toFixed(2)}×</span>
+              </div>
+              <input
+                type="range"
+                min={0.5}
+                max={1.8}
+                step={0.05}
+                value={recipe.risk_axis_gain}
+                onChange={(e) => {
+                  setPresetKey('custom');
+                  setRecipe((prev) => ({ ...prev, name: 'Custom WSP Patch', risk_axis_gain: Number(e.target.value) }));
+                }}
+                className="w-full accent-rose-500 cursor-pointer"
+              />
+            </div>
+            <div>
+              <div className="text-xs text-[var(--ink-muted)] mb-1">Classifier SVD Rank</div>
+              <div className="flex gap-1">
+                {[1, 2, 3].map((k) => (
+                  <button
+                    key={k}
+                    type="button"
+                    onClick={() => {
+                      setPresetKey('custom');
+                      setRecipe((prev) => ({ ...prev, name: 'Custom WSP Patch', svd_top_k: k }));
+                    }}
+                    className={`flex-1 py-1 rounded text-xs font-mono border cursor-pointer ${
+                      recipe.svd_top_k === k
+                        ? 'bg-slate-900 text-amber-100 border-slate-900 dark:bg-amber-300/20 dark:text-amber-200 dark:border-amber-300/40'
+                        : 'bg-[var(--bg-card)] text-[var(--ink-muted)] border-[var(--border-subtle)]'
+                    }`}
+                  >
+                    Rank {k}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
         </div>
-        <div className="subtle-surface p-3.5">
-          <div className="text-[10px] uppercase tracking-wider text-[var(--ink-muted)]">Hidden Neuron Activations</div>
-          <div className="grid grid-cols-2 gap-x-3 gap-y-1 mt-1 font-mono-num text-[11px]">
-            {NEURON_NAMES.map((nm, i) => (
-              <div key={nm} className="flex justify-between gap-1">
-                <span className="text-[var(--ink-muted)] truncate font-sans">{nm.split(' ')[0]}</span>
-                <span className={curOut.hidden[i] >= 0 ? 'text-emerald-600 dark:text-emerald-400 font-semibold' : 'text-rose-600 dark:text-rose-400 font-semibold'}>
-                  {curOut.hidden[i] >= 0 ? '+' : ''}{curOut.hidden[i].toFixed(2)}
-                </span>
+      </div>
+
+      {/* Custom Text & Run Button */}
+      <div className="flex flex-col sm:flex-row gap-2">
+        <input
+          type="text"
+          value={customText}
+          onChange={(e) => setCustomText(e.target.value)}
+          placeholder={`Optional: test a custom earnings quote or 10-Q risk sentence alongside ${data.symbol}'s live news & filings…`}
+          className="flex-1 px-3 py-2 rounded-lg text-xs border border-[var(--border-subtle)] bg-[var(--bg-subtle)] text-[var(--ink-primary)] focus:outline-none focus:border-[var(--accent-gold)]"
+        />
+        <button
+          type="button"
+          onClick={handleRun}
+          disabled={running || status?.status !== 'ready'}
+          className="px-4 py-2 rounded-lg text-xs font-semibold bg-slate-900 text-amber-100 dark:bg-amber-400 dark:text-slate-950 hover:opacity-90 disabled:opacity-50 inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
+        >
+          {running ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Play className="w-3.5 h-3.5" />}
+          {running ? 'Running PyTorch…' : 'Run Real Weight Surgery'}
+        </button>
+      </div>
+
+      {error && (
+        <div className="px-3 py-2 rounded-lg text-xs border border-rose-500/30 bg-rose-500/10 text-rose-700 dark:text-rose-300">
+          {error}
+        </div>
+      )}
+      {notice && (
+        <div className="px-3 py-2 rounded-lg text-xs border border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300">
+          {notice}
+        </div>
+      )}
+
+      {/* Results & Tensor Diagnostics */}
+      {result && (
+        <div className="space-y-4 pt-2 border-t border-[var(--border-subtle)]">
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+            <div className="subtle-surface p-3">
+              <div className="text-[10px] uppercase tracking-wider text-[var(--ink-muted)]">Params Modified</div>
+              <div className="font-mono text-base font-bold text-[var(--ink-primary)] mt-0.5">
+                {fmtParams(result.diagnostics.params_modified)}
+              </div>
+              <div className="text-[10px] text-[var(--ink-muted)]">of {fmtParams(result.diagnostics.params_total)}</div>
+            </div>
+            <div className="subtle-surface p-3">
+              <div className="text-[10px] uppercase tracking-wider text-[var(--ink-muted)]">Frobenius ‖ΔW‖_F</div>
+              <div className="font-mono text-base font-bold text-[var(--ink-primary)] mt-0.5">
+                {result.diagnostics.total_frobenius_delta.toFixed(2)}
+              </div>
+              <div className="text-[10px] text-[var(--ink-muted)]">{result.flips_count} verdict flip{result.flips_count === 1 ? '' : 's'}</div>
+            </div>
+            <div className="subtle-surface p-3">
+              <div className="text-[10px] uppercase tracking-wider text-[var(--ink-muted)]">Classifier SVD (σ₁, σ₂, σ₃)</div>
+              <div className="font-mono text-[11px] font-semibold text-[var(--ink-primary)] mt-1">
+                {result.diagnostics.classifier_singular_values_after.map((v) => v.toFixed(2)).join(' · ')}
+              </div>
+              <div className="text-[10px] text-[var(--ink-muted)]">
+                Base: {result.diagnostics.classifier_singular_values_before.map((v) => v.toFixed(2)).join(' · ')}
+              </div>
+            </div>
+            <div className="subtle-surface p-3">
+              <div className="text-[10px] uppercase tracking-wider text-[var(--ink-muted)]">Inference Latency</div>
+              <div className="font-mono text-base font-bold text-[var(--ink-primary)] mt-0.5">
+                {Math.round(result.latency_ms)} ms
+              </div>
+              <div className="text-[10px] text-[var(--ink-muted)]">2× forward pass ({result.items.length} texts)</div>
+            </div>
+          </div>
+
+          {/* 12-Layer Weight Shift Mini Bars */}
+          <div className="subtle-surface p-3.5">
+            <div className="text-[10px] uppercase tracking-wider text-[var(--ink-muted)] mb-2">
+              Per-Layer Real Weight Shift (‖ΔW_ℓ‖_F across Encoder Layers L0–L11)
+            </div>
+            <div className="grid grid-cols-12 gap-1.5 items-end h-16">
+              {result.diagnostics.layer_l2_deltas.map((val, idx) => {
+                const pct = val > 0 ? Math.max(8, (val / maxLayerDelta) * 100) : 2;
+                return (
+                  <div key={idx} className="flex flex-col items-center gap-1 h-full justify-end" title={`L${idx}: ‖ΔW‖_F = ${val.toFixed(3)}`}>
+                    <div
+                      className={`w-full rounded-t ${val > 0 ? 'bg-amber-500/80 dark:bg-amber-400/80' : 'bg-[var(--border-subtle)]'}`}
+                      style={{ height: `${pct}%` }}
+                    />
+                    <span className="text-[9px] font-mono text-[var(--ink-muted)]">L{idx}</span>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Aggregate Score Comparison */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+            {[
+              { title: 'Headlines Sentiment', data: result.summary.news },
+              { title: 'SEC 10-Q / 10-K Risk Sentences', data: result.summary.sec_10q },
+            ].map((b) => (
+              <div key={b.title} className="subtle-surface p-3.5 flex items-center justify-between gap-2">
+                <div>
+                  <div className="text-[10px] uppercase tracking-wider text-[var(--ink-muted)]">{b.title}</div>
+                  {b.data.baseline && b.data.patched ? (
+                    <div className="mt-1 font-mono text-xs text-[var(--ink-primary)]">
+                      Score: {b.data.baseline.score_100} → <strong>{b.data.patched.score_100}</strong>
+                      <span className="ml-2 text-[var(--ink-muted)]">
+                        Risk%: {b.data.baseline.risk_100}% → <strong className="text-rose-600 dark:text-rose-400">{b.data.patched.risk_100}%</strong>
+                      </span>
+                    </div>
+                  ) : (
+                    <div className="mt-1 text-[11px] text-[var(--ink-muted)]">No texts in this bucket for {data.symbol}</div>
+                  )}
+                </div>
+                {b.data.baseline && b.data.patched && (
+                  <span className="font-mono text-xs font-bold px-2 py-0.5 rounded bg-[var(--bg-card)] border border-[var(--border-subtle)]">
+                    Δ {b.data.patched.score_100 - b.data.baseline.score_100 >= 0 ? '+' : ''}
+                    {b.data.patched.score_100 - b.data.baseline.score_100}
+                  </span>
+                )}
               </div>
             ))}
           </div>
-        </div>
-      </div>
 
-      {/* Surgical Output-Head Weight Editor (W2: Buy & Sell rows) */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 text-xs">
-        {NEURON_NAMES.map((nm, hi) => (
-          <div key={nm} className="subtle-surface p-3 space-y-2">
-            <div className="flex items-center justify-between">
-              <span className="font-semibold text-[var(--ink-primary)]">{nm} Neuron</span>
-              <span className="font-mono-num text-[10px] text-[var(--ink-muted)]">act = {curOut.hidden[hi].toFixed(2)}</span>
-            </div>
-            <label className="flex items-center gap-2">
-              <span className="w-16 text-[10px] uppercase text-emerald-700 dark:text-emerald-300 font-semibold">Buy W</span>
-              <input
-                type="range" min={-1.5} max={1.5} step={0.05}
-                value={w2[0][hi]}
-                onChange={(e) => updateW2(0, hi, parseFloat(e.target.value))}
-                className="flex-1 accent-emerald-500 cursor-pointer"
-              />
-              <span className="w-10 text-right font-mono-num">{w2[0][hi].toFixed(2)}</span>
-            </label>
-            <label className="flex items-center gap-2">
-              <span className="w-16 text-[10px] uppercase text-rose-700 dark:text-rose-300 font-semibold">Sell W</span>
-              <input
-                type="range" min={-1.5} max={1.5} step={0.05}
-                value={w2[1][hi]}
-                onChange={(e) => updateW2(1, hi, parseFloat(e.target.value))}
-                className="flex-1 accent-rose-500 cursor-pointer"
-              />
-              <span className="w-10 text-right font-mono-num">{w2[1][hi].toFixed(2)}</span>
-            </label>
-          </div>
-        ))}
-      </div>
-
-      {/* Visual Input Weight Matrix (W1: 4 x 10) */}
-      <div className="overflow-x-auto">
-        <div className="text-[10px] uppercase tracking-wider text-[var(--ink-muted)] font-semibold mb-1.5">
-          Inspectable Layer-1 Weight Matrix W₁ (Green = Positive · Red = Negative)
-        </div>
-        <table className="w-full text-[10px] font-mono-num border-collapse">
-          <thead>
-            <tr className="text-[var(--ink-muted)] border-b border-[var(--border-subtle)]">
-              <th className="text-left py-1.5 pr-2 font-sans">Neuron</th>
-              {FEATURE_NAMES.map((fn, j) => (
-                <th key={fn} className="px-1.5 py-1.5 text-center font-sans" title={`Live input x=${x[j].toFixed(2)}`}>
-                  <div>{fn}</div>
-                  <div className="font-mono-num text-[9px] text-[var(--ink-primary)]">{x[j] >= 0 ? '+' : ''}{x[j].toFixed(2)}</div>
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {NEURON_NAMES.map((nm, i) => (
-              <tr key={nm} className="border-b last:border-b-0 border-[var(--border-subtle)]">
-                <td className="py-1.5 pr-2 font-sans font-medium text-[var(--ink-primary)] whitespace-nowrap">{nm}</td>
-                {w1[i].map((w, j) => (
-                  <td
-                    key={j}
-                    style={{ backgroundColor: cellBg(w) }}
-                    className="px-1.5 py-1.5 text-center text-[var(--ink-primary)]"
-                  >
-                    {w === 0 ? '·' : w.toFixed(2)}
-                  </td>
+          {/* Per-Sentence Table */}
+          <div className="overflow-x-auto border border-[var(--border-subtle)] rounded-xl">
+            <table className="w-full text-xs">
+              <thead className="bg-[var(--bg-subtle)] text-[var(--ink-muted)] text-[10px] uppercase tracking-wider">
+                <tr>
+                  <th className="text-left px-3 py-2">Source</th>
+                  <th className="text-left px-3 py-2">Text</th>
+                  <th className="text-center px-2 py-2">Base</th>
+                  <th className="text-center px-2 py-2">Patched</th>
+                  <th className="text-right px-3 py-2">Δ Score / Δ Neg</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[var(--border-subtle)]">
+                {result.items.map((row, idx) => (
+                  <tr key={idx} className={row.flipped ? 'bg-amber-500/5' : ''}>
+                    <td className="px-3 py-2 font-mono text-[10px] uppercase text-[var(--ink-muted)] whitespace-nowrap">
+                      {row.source === 'sec_10q' ? '10-Q/K' : row.source}
+                    </td>
+                    <td className="px-3 py-2 text-[var(--ink-primary)] max-w-md">
+                      <div className="line-clamp-2">{row.text}</div>
+                      {row.flipped && (
+                        <span className="inline-block mt-1 px-1.5 py-0.5 rounded text-[9px] font-semibold bg-amber-500/20 text-amber-800 dark:text-amber-200">
+                          VERDICT FLIPPED
+                        </span>
+                      )}
+                    </td>
+                    <td className="px-2 py-2 text-center whitespace-nowrap">
+                      <span className={`px-1.5 py-0.5 rounded border text-[10px] capitalize ${labelBadge(row.baseline.label)}`}>
+                        {row.baseline.label}
+                      </span>
+                      <div className="font-mono text-[10px] text-[var(--ink-muted)] mt-0.5">
+                        +{Math.round(row.baseline.positive * 100)} / −{Math.round(row.baseline.negative * 100)}
+                      </div>
+                    </td>
+                    <td className="px-2 py-2 text-center whitespace-nowrap">
+                      <span className={`px-1.5 py-0.5 rounded border text-[10px] capitalize ${labelBadge(row.patched.label)}`}>
+                        {row.patched.label}
+                      </span>
+                      <div className="font-mono text-[10px] text-[var(--ink-muted)] mt-0.5">
+                        +{Math.round(row.patched.positive * 100)} / −{Math.round(row.patched.negative * 100)}
+                      </div>
+                    </td>
+                    <td className="px-3 py-2 text-right font-mono text-[10px] whitespace-nowrap">
+                      <div className={row.delta_score >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}>
+                        {row.delta_score >= 0 ? '+' : ''}{(row.delta_score * 100).toFixed(1)} pt
+                      </div>
+                      <div className="text-[var(--ink-muted)]">
+                        neg {row.delta_neg >= 0 ? '+' : ''}{(row.delta_neg * 100).toFixed(1)}%
+                      </div>
+                    </td>
+                  </tr>
                 ))}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

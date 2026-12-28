@@ -557,6 +557,7 @@ export interface AnalysisResponse {
   };
   monte_carlo?: MonteCarloCone;
   ml_forecast?: MlConformalForecast;
+  wsp_neural?: WspNeuralSummary;
   price_chart: {
     prices: { date: string; close: number; volume: number; sma50: number | null; sma200: number | null; atr_stop: number | null }[];
     milestones: { date: string; label: string; kind: string; detail: string }[];
@@ -979,4 +980,93 @@ export interface MlConformalForecast {
   analyst_target?: number | null;
   vs_analyst_pct?: number | null;
   caveat?: string;
+}
+
+export interface WspRecipe {
+  name: string;
+  alpha_early: number;
+  alpha_mid: number;
+  alpha_late: number;
+  head_scales_l11: number[];
+  svd_top_k: number;
+  risk_axis_gain: number;
+  source?: string;
+  oos_dir_acc_pct?: number | null;
+  oos_ic?: number | null;
+  baseline_dir_acc_pct?: number | null;
+  baseline_ic?: number | null;
+  calibrated_at?: string | null;
+  saved_at?: string | null;
+  notes?: string | null;
+}
+
+export interface WspStatusResponse {
+  available: boolean;
+  status: 'idle' | 'warming_up' | 'ready' | 'error';
+  error: string | null;
+  model_id: string;
+  base_model_id: string;
+  params_total: number;
+  num_layers: number;
+  num_heads: number;
+  task_vector_ready: boolean;
+  active_patch: WspRecipe;
+}
+
+export interface WspPredProbs {
+  positive: number;
+  negative: number;
+  neutral: number;
+  label: 'positive' | 'negative' | 'neutral';
+  score: number;
+}
+
+export interface WspTextDiff {
+  source: 'news' | 'sec_10q' | 'custom' | string;
+  text: string;
+  baseline: WspPredProbs;
+  patched: WspPredProbs;
+  delta_score: number;
+  delta_neg: number;
+  flipped: boolean;
+}
+
+export interface WspAggBucket {
+  count: number;
+  score_100: number;
+  risk_100: number;
+}
+
+export interface WspRunResponse {
+  model_id: string;
+  base_model_id: string;
+  recipe: WspRecipe;
+  diagnostics: {
+    params_total: number;
+    params_modified: number;
+    total_frobenius_delta: number;
+    layer_l2_deltas: number[];
+    classifier_singular_values_before: number[];
+    classifier_singular_values_after: number[];
+  };
+  latency_ms: number;
+  flips_count: number;
+  summary: {
+    all: { baseline: WspAggBucket | null; patched: WspAggBucket | null };
+    news: { baseline: WspAggBucket | null; patched: WspAggBucket | null };
+    sec_10q: { baseline: WspAggBucket | null; patched: WspAggBucket | null };
+  };
+  items: WspTextDiff[];
+}
+
+export interface WspNeuralSummary {
+  available: boolean;
+  status: string;
+  model_id?: string;
+  active_patch_name?: string;
+  news_score_100?: number | null;
+  filing_risk_100?: number | null;
+  filing_score_100?: number | null;
+  headline_items?: (WspPredProbs & { text: string })[];
+  filing_items?: (WspPredProbs & { text: string })[];
 }

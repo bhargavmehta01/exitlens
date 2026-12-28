@@ -53,6 +53,12 @@ from app.services.schwab import (
     init_schwab_db,
     sync_schwab_connection,
 )
+from app.services.wsp_finbert import (
+    get_wsp_status,
+    run_wsp_comparison,
+    save_active_patch,
+    start_background_wsp_warmup,
+)
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 logger = logging.getLogger(__name__)
@@ -65,6 +71,7 @@ async def lifespan(app: FastAPI):
     init_portfolio_db()
     init_schwab_db()
     start_background_top_buys_scan(force=False)
+    start_background_wsp_warmup()
     yield
 
 
@@ -179,6 +186,78 @@ def trending(refresh: int = Query(0, ge=0, le=1)):
 @app.get("/api/top-buys")
 def top_buys(limit: int = Query(20, ge=1, le=30), refresh: int = Query(0, ge=0, le=1)):
     return sanitize_json(get_top_buys(limit=limit, force_refresh=bool(refresh)))
+
+
+# --- Real FinBERT Weight-Space Programming (WSP) Endpoints ---
+
+class WspRunBody(BaseModel):
+    symbol: str | None = None
+    name: str = "Custom WSP Patch"
+    alpha_early: float = 1.0
+    alpha_mid: float = 1.0
+    alpha_late: float = 1.0
+    head_scales_l11: list[float] = [1.0] * 12
+    svd_top_k: int = 3
+    risk_axis_gain: float = 1.0
+    custom_text: str | None = None
+
+
+class WspPatchBody(BaseModel):
+    name: str = "Colab Calibrated Patch"
+    alpha_early: float = 1.0
+    alpha_mid: float = 1.0
+    alpha_late: float = 1.0
+    head_scales_l11: list[float] = [1.0] * 12
+    svd_top_k: int = 3
+    risk_axis_gain: float = 1.0
+    source: str = "colab"
+    oos_dir_acc_pct: float | None = None
+    oos_ic: float | None = None
+    baseline_dir_acc_pct: float | None = None
+    baseline_ic: float | None = None
+    calibrated_at: str | None = None
+    notes: str | None = None
+
+
+@app.get("/api/wsp/status")
+def wsp_status():
+    return sanitize_json(get_wsp_status())
+
+
+@app.post("/api/wsp/finbert/run")
+def wsp_finbert_run(body: WspRunBody):
+    items: list[dict[str, str]] = []
+    if body.symbol:
+        clean = body.symbol.strip().upper()
+        try:
+            data = analyze_ticker(clean, force_refresh=False)
+            for n in (data.get("news") or [])[:8]:
+                t = str(n.get("title") or "").strip()
+                if t:
+                    items.append({"source": "news", "text": t})
+            fd = (data.get("business_model") or {}).get("filing_diff") or {}
+            for s in (fd.get("new_sentences") or [])[:5]:
+                st = str(s or "").strip()
+                if st:
+                    items.append({"source": "sec_10q", "text": st})
+        except Exception as exc:
+            logger.warning("WSP run could not load ticker %s snippets: %s", clean, exc)
+    if body.custom_text and body.custom_text.strip():
+        items.append({"source": "custom", "text": body.custom_text.strip()})
+    if not items:
+        raise HTTPException(status_code=400, detail="No headlines, SEC 10-Q sentences, or custom text available to score.")
+    recipe = body.model_dump(exclude={"symbol", "custom_text"})
+    try:
+        return sanitize_json(run_wsp_comparison(items, recipe))
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/wsp/patch")
+def wsp_save_patch(body: WspPatchBody, user: dict = Depends(require_user)):
+    return sanitize_json(save_active_patch(body.model_dump()))
 
 
 @app.get("/api/analyze/{ticker}")

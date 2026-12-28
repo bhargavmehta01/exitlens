@@ -586,11 +586,11 @@ export const METRIC_GLOSSARY: Record<string, MetricHelp> = {
   },
   wsp_policy: {
     id: 'wsp_policy',
-    term: 'Weight-Space Programming (WSP) Neural Policy',
+    term: 'Real FinBERT Weight-Space Programming (WSP)',
     category: 'Risk & Forecast',
-    what: 'An inspectable 2-layer tanh neural network (10 live stock signals → 4 named hidden neurons → [Buy, Sell]) whose raw weight matrix you can read, patch, or surgically edit with zero gradient training.',
-    why: 'Applies Weight-Space Programming principles (treating model weights like editable code) so you can instantly test investing philosophies—like Buffett Quality or Howell Liquidity—or prune "chasing" weights directly.',
-    howToRead: 'Click any 1-click WSP Patch or adjust individual matrix weights to see exact neuron activations and live Buy/Sell deltas vs. the baseline.',
+    what: 'Direct zero-gradient surgery on real PyTorch tensors of open-source ProsusAI/finbert (109.5M params) using its task vector τ = W_finbert − W_bert-base-uncased, Layer-11 attention-head scaling/ablation (12 real 64-dim heads), and Classifier SVD / risk-axis editing.',
+    why: 'Upgrades naive keyword rules for news headlines & SEC 10-Q/10-K risk paragraphs with a real pretrained financial transformer whose internal knowledge weights can be steered or Colab-calibrated with zero gradient training.',
+    howToRead: 'Compare Baseline vs Weight-Programmed probabilities and verdict flips on real headlines & 10-Q sentences. Watch Parameters Modified, Frobenius ‖ΔW‖_F, and per-layer weight shifts (L0–L11). Import a Colab-calibrated wsp_patch.json to set the live default.',
   },
 };
 

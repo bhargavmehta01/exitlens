@@ -11,7 +11,10 @@ FROM python:3.11-slim
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     EXITLENS_DATA_DIR=/app/data \
-    EXITLENS_STATIC_DIR=/app/static
+    EXITLENS_STATIC_DIR=/app/static \
+    HF_HOME=/app/data/hf_cache \
+    OMP_NUM_THREADS=2 \
+    TOKENIZERS_PARALLELISM=false
 
 WORKDIR /app
 
