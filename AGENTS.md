@@ -26,10 +26,12 @@ backend/
       liquidity.py          # Free US Net Liquidity (NYFed SOMA, ON RRP, SOFR + Treasury TGA + ^MOVE/DXY/HYG/IEF)
       macro.py              # NYFed EFFR, BLS CPI/Core CPI/Unemployment, Yahoo macro series
       market_data.py        # yfinance search, OHLCV, profile, earnings, news, peer pulse
+      ml_predictor.py       # Walk-forward Ridge + HistGBR + Split Conformal 60D price targets
       politicians.py        # Capitol Trades STOCK Act PTRs, ApeWisdom Reddit buzz, Congress news RSS
       portfolio.py          # Multi-account CRUD, Schwab CSV parser, SLSQP Max-Sharpe optimizer
       schwab.py             # Multi-login Schwab OAuth2 flow and position sync
       sec_edgar.py          # SEC XBRL extraction, 10-Q/10-K excerpts & QoQ diff, Form 4 parser
+      top_buys.py           # Non-blocking background scanner for Top 20 Buy Stocks
   tests/
     test_analytics.py       # Live integration & isolation tests
 frontend/
@@ -43,7 +45,7 @@ frontend/
 
 ### API Surface (`backend/app/main.py`)
 
-- **Public**: `GET /api/health`, `GET /api/search`, `GET /api/macro`, `GET /api/liquidity`, `GET /api/analyze/{ticker}`, `GET /api/compare`, `GET /api/politicians/recent`, `GET /api/trending`
+- **Public**: `GET /api/health`, `GET /api/search`, `GET /api/macro`, `GET /api/liquidity`, `GET /api/analyze/{ticker}`, `GET /api/compare`, `GET /api/politicians/recent`, `GET /api/trending`, `GET /api/top-buys`
 - **Auth**: `GET /api/auth/me`, `POST /api/auth/register`, `POST /api/auth/login`, `POST /api/auth/logout`
 - **Private (require session cookie)**:
   - `/api/portfolio`, `/api/portfolio/position/{symbol}`, `/api/portfolio/import-csv`, `/api/portfolio/accounts`, `/api/portfolio/accounts/{account_id}`, `/api/portfolio/positions`, `/api/portfolio/positions/{position_id}`
@@ -105,7 +107,7 @@ Verify `GET /api/health` returns `{"status":"ok",...}` and `HEAD /` returns `200
   - Lag macro observations by 1 month (`_latest_macro_before`).
   - Measure forward returns from the **next session's close** to prevent look-ahead bias.
 - **Root-anchor `.gitignore` and `rsync` excludes**: Always use `/data/` (with a leading slash), never bare `data/`, or `frontend/src/data/glossary.ts` will be silently ignored/excluded and break frontend builds.
-- **Cache keys**: When changing the response schema or computation logic for cached objects, bump the version suffix (e.g., `MACRO_CACHE_KEY = "macro_bundle_v2"`, `LIQUIDITY_CACHE_KEY = "liquidity_bundle_v1"`, `sec_data_v4_*`, `analysis_v8_*`, `peer_metric_v3_*`, `yf_industry_peers_v1_*`, `politicians_v1_*`, `trending_tickers_v1`).
+- **Cache keys**: When changing the response schema or computation logic for cached objects, bump the version suffix (e.g., `MACRO_CACHE_KEY = "macro_bundle_v2"`, `LIQUIDITY_CACHE_KEY = "liquidity_bundle_v1"`, `sec_data_v4_*`, `analysis_v9_*`, `peer_metric_v3_*`, `yf_industry_peers_v1_*`, `politicians_v1_*`, `trending_tickers_v1`, `top_buys_v1`).
 - **HTTP methods on SPA fallback**: Keep `@app.api_route("/{full_path:path}", methods=["GET", "HEAD"])` so health/uptime probes using `HEAD /` succeed.
 
 ## 4. Quantitative & UX Conventions

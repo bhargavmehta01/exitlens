@@ -104,6 +104,30 @@ function answerQuestion(qRaw: string, data: AnalysisResponse | null, metricId?: 
       : `Reddit Buzz: currently outside the ApeWisdom Top 300 trending tickers (quiet retail chatter).`;
     return `**US Congress & Community Radar for ${s}**\n• Signal: **${p.signal.replace('_', ' ')}**\n• 12M Disclosures: **${p.recent_12m_buys} buys** (${fmtMoney(p.recent_12m_buy_usd, 0)} est.) vs **${p.recent_12m_sells} sells** (${fmtMoney(p.recent_12m_sell_usd, 0)} est.)\n• Party split: D ${p.dem_buys_12m}B/${p.dem_sells_12m}S · R ${p.rep_buys_12m}B/${p.rep_sells_12m}S${p.avg_reporting_gap_days !== null ? ` · Avg lag ${p.avg_reporting_gap_days}d` : ''}\n• ${redditLine}\n\n${p.summary}`;
   }
+  if (metricId === 'analyst_target' || /analyst|wall street|target|refinitiv|factset/.test(q)) {
+    const qt = data.quote;
+    const up = qt.target_mean_price && qt.price ? ((qt.target_mean_price / qt.price) - 1) * 100 : null;
+    return `**Wall Street Analyst Consensus for ${s}**\n• **Mean 12M Target:** ${fmtPrice(qt.target_mean_price)} (${up !== null ? fmtPct(up) : '—'} implied)\n• **Coverage:** ${qt.analyst_count ?? '—'} sell-side equity analysts · **Range:** ${fmtPrice(qt.target_low_price)} – ${fmtPrice(qt.target_high_price)}\n• **Consensus Key:** ${qt.recommendation_key || '—'}\n\n*Who are these analysts?* Yahoo Finance aggregates anonymized sell-side estimates from Refinitiv/LSEG and FactSet (major brokerages & banks) — individual analyst/firm names aren’t exposed in the free API. Always cross-check against Reverse DCF and our ML Conformal 60D range.`;
+  }
+  if (metricId === 'range_52w' || /52.?week|52w range|yearly high|yearly low/.test(q)) {
+    const lo = data.quote.fifty_two_week_low;
+    const hi = data.quote.fifty_two_week_high;
+    const p = data.quote.price;
+    const pct = lo && hi && hi > lo ? ((p - lo) / (hi - lo)) * 100 : null;
+    return `**52-Week Range for ${s}:** ${fmtPrice(lo)} – ${fmtPrice(hi)} (current **${fmtPrice(p)}**, sitting at **${pct !== null ? pct.toFixed(0) : '—'}%** of the range).\n\n52W × Quality quadrant: **${data.high_52w_synthesis.label}** — ${data.high_52w_synthesis.explanation}`;
+  }
+  if (metricId === 'ml_conformal_target' || /conformal|tabpfn|ml target|ml forecast|60d target|vegaml/.test(q)) {
+    const ml = data.ml_forecast;
+    return ml?.available
+      ? `**ML Conformal 60D Price Target for ${s}**\n• **Median:** ${fmtPrice(ml.median_price)} (${fmtPct(ml.pred_ret_60d_pct)})\n• **80% Conformal Band:** ${fmtPrice(ml.low_80_price)} – ${fmtPrice(ml.high_80_price)}\n• **Calibrated P(Up 60D):** ${ml.prob_up_60d_pct}%\n• **Out-of-sample calibration (${ml.cal_samples} obs):** Dir Acc **${ml.cal_directional_acc_pct}%**, MAE **${ml.cal_mae_pct}%**\n\n${ml.caveat}`
+      : `ML Conformal 60D forecast unavailable for ${s}.`;
+  }
+  if (metricId === 'price_trajectory_chart' || /how to read.*chart|price trajectory|triangle|diamond|square|dots/.test(q)) {
+    return `**How to read the Price Trajectory chart:**\n• **Price Line & SMAs:** Main trend vs. 50-day & 200-day moving averages\n• **Dots (Earnings):** Green = beat EPS, Red = miss EPS\n• **Triangles (ML Anomalies):** Blue = accumulation spike, Orange = distribution spike, Purple = volatility shock\n• **Diamonds (Form 4):** Open-market officer/director buys (green) & sells (red)\n• **Squares (Congress):** Disclosed US House/Senate STOCK Act buys & sells\n• **Dashed Vertical Lines:** Major Fed hikes/cuts & CPI peak milestones`;
+  }
+  if (metricId === 'rsi_obv' || /\brsi\b|\bobv\b/.test(q)) {
+    return `**RSI (14) & OBV for ${s}:** RSI is **${data.technicals.rsi14?.toFixed(1) ?? '—'}** (≥70 overbought, ≤30 oversold) and On-Balance Volume trend is **${data.technicals.obv_trend}** (accumulation = money flowing in on up days; distribution = flowing out on down days).`;
+  }
   if (metricId === 'us_net_liquidity' || metricId === 'move_collateral' || /liquidity|howell|soma|tga|rrp|reverse repo|move|sofr|dxy|collateral/.test(q)) {
     const lq = data.liquidity;
     if (!lq || !lq.available || !lq.snapshot) return `US Net Liquidity data were unavailable for ${s}.`;

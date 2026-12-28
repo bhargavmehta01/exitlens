@@ -30,6 +30,7 @@ from app.services.liquidity import get_liquidity_bundle
 from app.services.macro import MACRO_CACHE_KEY, get_macro_bundle
 from app.services.market_data import fetch_trending_tickers, search_tickers
 from app.services.politicians import fetch_recent_congress_trades
+from app.services.top_buys import get_top_buys, start_background_top_buys_scan
 from app.services.portfolio import (
     add_watchlist_symbol,
     create_manual_account,
@@ -63,6 +64,7 @@ async def lifespan(app: FastAPI):
     init_auth_db()
     init_portfolio_db()
     init_schwab_db()
+    start_background_top_buys_scan(force=False)
     yield
 
 
@@ -172,6 +174,11 @@ def recent_politicians(limit: int = Query(25, ge=1, le=60), refresh: bool = Quer
 @app.get("/api/trending")
 def trending(refresh: int = Query(0, ge=0, le=1)):
     return fetch_trending_tickers(force_refresh=bool(refresh))
+
+
+@app.get("/api/top-buys")
+def top_buys(limit: int = Query(20, ge=1, le=30), refresh: int = Query(0, ge=0, le=1)):
+    return sanitize_json(get_top_buys(limit=limit, force_refresh=bool(refresh)))
 
 
 @app.get("/api/analyze/{ticker}")

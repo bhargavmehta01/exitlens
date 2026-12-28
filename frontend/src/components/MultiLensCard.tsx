@@ -1,9 +1,12 @@
 import React from 'react';
 import { Compass } from 'lucide-react';
 import type { LensCard } from '../types';
+import { InfoTip } from './InfoTip';
 
 interface Props {
   lenses: LensCard[];
+  symbol?: string;
+  onAskMetric?: (id: string) => void;
 }
 
 const SIG_STYLE: Record<LensCard['signal'], string> = {
@@ -13,7 +16,7 @@ const SIG_STYLE: Record<LensCard['signal'], string> = {
   Sell: 'bg-rose-500/12 text-rose-700 dark:text-rose-300 border-rose-500/35',
 };
 
-export const MultiLensCard: React.FC<Props> = ({ lenses }) => (
+export const MultiLensCard: React.FC<Props> = ({ lenses, symbol, onAskMetric }) => (
   <section className="card-surface p-5 sm:p-6">
     <div className="flex items-center justify-between flex-wrap gap-2 mb-4">
       <div>
@@ -21,6 +24,7 @@ export const MultiLensCard: React.FC<Props> = ({ lenses }) => (
           <Compass className="w-4 h-4 text-[var(--accent-gold)]" />
           <h3 className="font-serif-display text-2xl sm:text-3xl text-[var(--ink-primary)]">
             5-Lens Buy / Sell Scorecard
+            <InfoTip id="multi_lens" symbol={symbol} onAsk={onAskMetric} />
           </h3>
         </div>
         <p className="text-xs text-[var(--ink-muted)]">

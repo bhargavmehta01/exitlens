@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import type * as echarts from 'echarts';
 import type { AnalysisResponse } from '../types';
 import { EChartBox } from './EChartBox';
+import { InfoTip } from './InfoTip';
 
 type RangeKey = '6M' | '1Y' | '3Y' | '5Y';
 type MacroOverlay = 'none' | 'effr' | 'us10y' | 'cpi_yoy' | 'spx';
@@ -9,6 +10,7 @@ type MacroOverlay = 'none' | 'effr' | 'us10y' | 'cpi_yoy' | 'spx';
 interface Props {
   data: AnalysisResponse;
   dark: boolean;
+  onAskMetric?: (id: string) => void;
 }
 
 const OVERLAY_LABELS: Record<MacroOverlay, string> = {
@@ -19,7 +21,7 @@ const OVERLAY_LABELS: Record<MacroOverlay, string> = {
   spx: 'S&P 500',
 };
 
-export const PriceEventsChart: React.FC<Props> = ({ data, dark }) => {
+export const PriceEventsChart: React.FC<Props> = ({ data, dark, onAskMetric }) => {
   const [range, setRange] = useState<RangeKey>('3Y');
   const [overlay, setOverlay] = useState<MacroOverlay>('us10y');
   const [showSma, setShowSma] = useState(true);
@@ -256,6 +258,7 @@ export const PriceEventsChart: React.FC<Props> = ({ data, dark }) => {
         <div>
           <h2 className="font-serif-display text-2xl sm:text-3xl text-[var(--ink-primary)]">
             Price Trajectory, Events, Anomalies &amp; Insiders
+            <InfoTip id="price_trajectory_chart" symbol={data.symbol} onAsk={onAskMetric} />
           </h2>
           <p className="text-xs text-[var(--ink-muted)] mt-0.5">
             Dots = Earnings · Triangles = ML Volume Anomalies (surpriver) · Diamonds = Form 4 · Squares = Congress Trades · Lines = Fed/CPI shifts

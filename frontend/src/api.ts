@@ -1,4 +1,4 @@
-import type { AnalysisResponse, AuthUser, CompareItem, PortfolioDashboard, RecentCongressResponse, SchwabStatus, SearchResult, TrendingResponse } from './types';
+import type { AnalysisResponse, AuthUser, CompareItem, PortfolioDashboard, RecentCongressResponse, SchwabStatus, SearchResult, TopBuysResponse, TrendingResponse } from './types';
 
 export async function searchStocks(query: string): Promise<SearchResult[]> {
   const q = query.trim();
@@ -41,6 +41,12 @@ export async function fetchRecentCongressTrades(limit = 25, refresh = false): Pr
 export async function fetchTrendingTickers(refresh = false): Promise<TrendingResponse> {
   const res = await fetch(`/api/trending?refresh=${refresh ? 1 : 0}`);
   if (!res.ok) throw new Error('Failed to load trending tickers');
+  return res.json();
+}
+
+export async function fetchTopBuys(limit = 20, refresh = false): Promise<TopBuysResponse> {
+  const res = await fetch(`/api/top-buys?limit=${limit}&refresh=${refresh ? 1 : 0}`);
+  if (!res.ok) throw new Error('Failed to load top buy stocks');
   return res.json();
 }
 

@@ -17,6 +17,7 @@ from app.services.cache import get_cache
 from app.services.liquidity import get_liquidity_bundle
 from app.services.macro import get_macro_bundle
 from app.services.market_data import fetch_peer_pulse, fetch_stock_market_data
+from app.services.ml_predictor import compute_conformal_price_target
 from app.services.politicians import fetch_politician_trades
 from app.services.sec_edgar import fetch_sec_financials
 
@@ -2167,7 +2168,7 @@ def _compute_stock_liquidity_sensitivity(
 def analyze_ticker(symbol: str, force_refresh: bool = False) -> dict[str, Any]:
     sym = symbol.upper().strip()
     cache = get_cache()
-    ck = f"analysis_v8_{sym}"
+    ck = f"analysis_v9_{sym}"
     if not force_refresh:
         cached = cache.get(ck)
         if cached:
@@ -2238,6 +2239,7 @@ def analyze_ticker(symbol: str, force_refresh: bool = False) -> dict[str, Any]:
     pit_filings = sec.get("point_in_time_filings", []) if sec else []
     backtest = run_point_in_time_backtest(market["prices"], pit_filings, macro.get("monthly", []))
     monte_carlo = _compute_monte_carlo_cone(market["prices"], technicals["atr_stops"].get("balanced"))
+    ml_forecast = compute_conformal_price_target(market["prices"], macro.get("monthly", []), analyst_target=info.get("target_mean_price"))
     news_annotated, news_sentiment = _score_news_sentiment(market.get("news", []))
     liq_raw = get_liquidity_bundle(effr_latest=macro.get("snapshot", {}).get("effr"), force_refresh=force_refresh)
     stock_liq = _compute_stock_liquidity_sensitivity(market["prices"], liq_raw.get("monthly_net_liq", {}), sym)
@@ -2331,6 +2333,7 @@ def analyze_ticker(symbol: str, force_refresh: bool = False) -> dict[str, Any]:
             "politicians": politicians,
             "backtest": backtest,
             "monte_carlo": monte_carlo,
+            "ml_forecast": ml_forecast,
             "price_chart": {
                 "prices": price_series,
                 "milestones": macro.get("milestones", []),

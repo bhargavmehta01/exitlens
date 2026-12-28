@@ -187,7 +187,10 @@ export const BacktestSection: React.FC<Props> = ({ data, dark }) => {
       {/* Headline verdict cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="card-surface p-4 border-l-4 border-l-rose-500">
-          <div className="text-[10px] uppercase tracking-wider text-[var(--ink-muted)] font-semibold">Sell-Signal Accuracy</div>
+          <div className="text-[10px] uppercase tracking-wider text-[var(--ink-muted)] font-semibold inline-flex items-center">
+            Sell-Signal Accuracy
+            <InfoTip id="backtest_sell_hit" symbol={data.symbol} />
+          </div>
           <div className="font-mono-num text-2xl font-bold text-[var(--ink-primary)] mt-1">
             {hData.sell_avoided_losses} / {hData.sell_signals} helped
           </div>
@@ -230,14 +233,20 @@ export const BacktestSection: React.FC<Props> = ({ data, dark }) => {
       {/* Charts */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
         <div className="lg:col-span-7 card-surface p-5 sm:p-6">
-          <h3 className="font-serif-display text-2xl text-[var(--ink-primary)]">Compounded Equity Curve ($100 Start)</h3>
+          <h3 className="font-serif-display text-2xl text-[var(--ink-primary)]">
+            Compounded Equity Curve ($100 Start)
+            <InfoTip id="backtest_equity_curve" symbol={data.symbol} />
+          </h3>
           <p className="text-xs text-[var(--ink-muted)] mb-2">
             Rebalanced every 20 trading sessions using only SEC filings filed before each date
           </p>
           <EChartBox option={equityOption} height={280} />
         </div>
         <div className="lg:col-span-5 card-surface p-5 sm:p-6">
-          <h3 className="font-serif-display text-2xl text-[var(--ink-primary)]">Avg Forward Return by Signal</h3>
+          <h3 className="font-serif-display text-2xl text-[var(--ink-primary)]">
+            Avg Forward Return by Signal
+            <InfoTip id="backtest_signal_bar" symbol={data.symbol} />
+          </h3>
           <p className="text-xs text-[var(--ink-muted)] mb-2">
             Good calibration shows BUY_ZONE &gt; HOLD &gt; SELL_REVIEW
           </p>

@@ -179,12 +179,12 @@ export const BusinessModelSection: React.FC<Props> = ({ data, dark, onAskMetric 
           </div>
 
           <div className="grid grid-cols-2 gap-2.5">
-            <MiniStat label="TTM Revenue" value={fmtMoney(ue.ttm_revenue)} sub={`${fmtPct(ue.revenue_growth_yoy_pct)} YoY`} />
-            <MiniStat label="COGS % of Rev" value={fmtPct(ue.cogs_pct_rev, false)} sub={moat.peer_median_cogs_pct ? `Peers: ${moat.peer_median_cogs_pct}%` : undefined} />
-            <MiniStat label="Gross Margin" value={fmtPct(ue.gross_margin_pct, false)} sub={ue.gross_margin_delta_yoy_pp !== null ? `${ue.gross_margin_delta_yoy_pp > 0 ? '+' : ''}${ue.gross_margin_delta_yoy_pp}pp YoY` : undefined} />
-            <MiniStat label="FCF Margin" value={fmtPct(ue.fcf_margin_pct)} sub={`Rule of 40: ${ue.rule_of_40 ?? '—'}`} />
-            <MiniStat label="R&D % of Rev" value={fmtPct(ue.rd_pct_rev, false)} />
-            <MiniStat label="SBC % of Rev" value={fmtPct(ue.sbc_pct_rev, false)} sub="Dilution drag" />
+            <MiniStat label="TTM Revenue" tip="ttm_revenue" symbol={data.symbol} onAsk={onAskMetric} value={fmtMoney(ue.ttm_revenue)} sub={`${fmtPct(ue.revenue_growth_yoy_pct)} YoY`} />
+            <MiniStat label="COGS % of Rev" tip="cogs_pct" symbol={data.symbol} onAsk={onAskMetric} value={fmtPct(ue.cogs_pct_rev, false)} sub={moat.peer_median_cogs_pct ? `Peers: ${moat.peer_median_cogs_pct}%` : undefined} />
+            <MiniStat label="Gross Margin" tip="gross_margin" symbol={data.symbol} onAsk={onAskMetric} value={fmtPct(ue.gross_margin_pct, false)} sub={ue.gross_margin_delta_yoy_pp !== null ? `${ue.gross_margin_delta_yoy_pp > 0 ? '+' : ''}${ue.gross_margin_delta_yoy_pp}pp YoY` : undefined} />
+            <MiniStat label="FCF Margin" tip="rule_of_40" symbol={data.symbol} onAsk={onAskMetric} value={fmtPct(ue.fcf_margin_pct)} sub={`Rule of 40: ${ue.rule_of_40 ?? '—'}`} />
+            <MiniStat label="R&D % of Rev" tip="rd_pct" symbol={data.symbol} onAsk={onAskMetric} value={fmtPct(ue.rd_pct_rev, false)} />
+            <MiniStat label="SBC % of Rev" tip="sbc_pct" symbol={data.symbol} onAsk={onAskMetric} value={fmtPct(ue.sbc_pct_rev, false)} sub="Dilution drag" />
           </div>
         </div>
       </div>
@@ -425,13 +425,19 @@ export const BusinessModelSection: React.FC<Props> = ({ data, dark, onAskMetric 
       {/* Quarterly Revenue & Follow-the-Money Cash Flows */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
         <div className="lg:col-span-7 card-surface p-5 sm:p-6">
-          <h3 className="font-serif-display text-2xl text-[var(--ink-primary)]">Quarterly Revenue, Profit &amp; FCF</h3>
+          <h3 className="font-serif-display text-2xl text-[var(--ink-primary)]">
+            Quarterly Revenue, Profit &amp; FCF
+            <InfoTip id="quarterly_rev_fcf" symbol={data.symbol} onAsk={onAskMetric} />
+          </h3>
           <p className="text-xs text-[var(--ink-muted)] mb-2">Standalone quarterly execution</p>
           <EChartBox option={revChartOption} height={290} />
         </div>
 
         <div className="lg:col-span-5 card-surface p-5 sm:p-6 space-y-3">
-          <h3 className="font-serif-display text-2xl text-[var(--ink-primary)]">Follow the Money (YTD Flows)</h3>
+          <h3 className="font-serif-display text-2xl text-[var(--ink-primary)]">
+            Follow the Money (YTD Flows)
+            <InfoTip id="follow_money" symbol={data.symbol} onAsk={onAskMetric} />
+          </h3>
           <p className="text-xs text-[var(--ink-muted)]">
             Where cash came from and went {fm.period_end ? `through ${fm.period_end}` : ''}
           </p>
@@ -585,10 +591,10 @@ export const BusinessModelSection: React.FC<Props> = ({ data, dark, onAskMetric 
           <>
             <EChartBox option={cashRateOption} height={240} />
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs font-mono-num">
-              <MiniStat label="Cash & ST Inv" value={fmtMoney(rm.cash_and_st)} />
-              <MiniStat label="Net Cash" value={fmtMoney(rm.net_cash)} />
-              <MiniStat label="Implied Cash Yield" value={rm.implied_cash_yield_pct !== null ? `${rm.implied_cash_yield_pct.toFixed(2)}%` : '—'} />
-              <MiniStat label="Implied Debt Cost" value={rm.implied_debt_cost_pct !== null ? `${rm.implied_debt_cost_pct.toFixed(2)}%` : '—'} />
+              <MiniStat label="Cash & ST Inv" tip="cash_net_cash_yield" symbol={data.symbol} onAsk={onAskMetric} value={fmtMoney(rm.cash_and_st)} />
+              <MiniStat label="Net Cash" tip="cash_net_cash_yield" symbol={data.symbol} onAsk={onAskMetric} value={fmtMoney(rm.net_cash)} />
+              <MiniStat label="Implied Cash Yield" tip="cash_net_cash_yield" symbol={data.symbol} onAsk={onAskMetric} value={rm.implied_cash_yield_pct !== null ? `${rm.implied_cash_yield_pct.toFixed(2)}%` : '—'} />
+              <MiniStat label="Implied Debt Cost" tip="cash_net_cash_yield" symbol={data.symbol} onAsk={onAskMetric} value={rm.implied_debt_cost_pct !== null ? `${rm.implied_debt_cost_pct.toFixed(2)}%` : '—'} />
             </div>
           </>
         )}
@@ -597,9 +603,12 @@ export const BusinessModelSection: React.FC<Props> = ({ data, dark, onAskMetric 
   );
 };
 
-const MiniStat: React.FC<{ label: string; value: string; sub?: string }> = ({ label, value, sub }) => (
+const MiniStat: React.FC<{ label: string; value: string; sub?: string; tip?: string; symbol?: string; onAsk?: (id: string) => void }> = ({ label, value, sub, tip, symbol, onAsk }) => (
   <div className="subtle-surface p-3">
-    <div className="text-[10px] uppercase tracking-wider text-[var(--ink-muted)] font-sans">{label}</div>
+    <div className="text-[10px] uppercase tracking-wider text-[var(--ink-muted)] font-sans inline-flex items-center">
+      {label}
+      {tip && <InfoTip id={tip} symbol={symbol} onAsk={onAsk} />}
+    </div>
     <div className="font-mono-num text-base font-semibold text-[var(--ink-primary)] mt-0.5">{value}</div>
     {sub && <div className="text-[10px] text-[var(--ink-muted)] font-mono-num">{sub}</div>}
   </div>

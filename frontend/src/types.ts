@@ -556,6 +556,7 @@ export interface AnalysisResponse {
     horizons?: Record<string, BacktestHorizon>;
   };
   monte_carlo?: MonteCarloCone;
+  ml_forecast?: MlConformalForecast;
   price_chart: {
     prices: { date: string; close: number; volume: number; sma50: number | null; sma200: number | null; atr_stop: number | null }[];
     milestones: { date: string; label: string; kind: string; detail: string }[];
@@ -934,4 +935,48 @@ export interface LiquidityData {
     label?: string;
     summary?: string;
   };
+}
+
+export interface TopBuyItem {
+  symbol: string;
+  name: string;
+  price: number | null;
+  change_pct: number | null;
+  buy_score: number;
+  sell_score: number;
+  action_zone: string;
+  sector: string;
+  high_52w_label?: string | null;
+  target_upside_pct?: number | null;
+}
+
+export interface TopBuysResponse {
+  updated_at: string;
+  scanning: boolean;
+  scanned_count: number;
+  universe_size: number;
+  items: TopBuyItem[];
+}
+
+export interface MlConformalForecast {
+  available: boolean;
+  reason?: string;
+  horizon_days?: number;
+  model?: string;
+  current_price?: number;
+  pred_ret_60d_pct?: number;
+  median_price?: number;
+  low_80_price?: number;
+  high_80_price?: number;
+  low_90_price?: number;
+  high_90_price?: number;
+  prob_up_60d_pct?: number;
+  cal_samples?: number;
+  train_samples?: number;
+  cal_mae_pct?: number;
+  cal_directional_acc_pct?: number;
+  top_drivers?: { feature: string; impact_pct: number; direction: 'bullish' | 'bearish' }[];
+  analyst_target?: number | null;
+  vs_analyst_pct?: number | null;
+  caveat?: string;
 }

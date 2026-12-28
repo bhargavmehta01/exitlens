@@ -262,9 +262,9 @@ export const PortfolioSection: React.FC<Props> = ({ dark, onSelectSymbol, onAskM
           <Stat label="Total Value" value={fmtMoney(pf.summary.total_value)} />
           <Stat label="Unrealized P&L" value={fmtMoney(pf.summary.unrealized_pl)} sub={fmtPct(pf.summary.unrealized_pl_pct)} tone={clsTone(pf.summary.unrealized_pl)} />
           <Stat label="Cash Reserve" value={fmtMoney(pf.summary.cash_value)} sub={`${pf.summary.cash_pct}% of total`} />
-          <Stat label="Top-3 Concentration" value={`${pf.summary.top3_pct}%`} sub={`Top-1: ${pf.summary.top1_pct}%`} />
-          <Stat label="Portfolio Vol / Sharpe" value={pf.optimizer.available ? `${pf.optimizer.portfolio_vol_pct}% / ${pf.optimizer.portfolio_sharpe}` : '—'} />
-          <Stat label="Imminent Earnings" value={`${pf.summary.imminent_earnings_count}`} sub="holdings ≤35d" />
+          <Stat label="Top-3 Concentration" tip="portfolio_concentration" onAsk={onAskMetric} value={`${pf.summary.top3_pct}%`} sub={`Top-1: ${pf.summary.top1_pct}%`} />
+          <Stat label="Portfolio Vol / Sharpe" tip="portfolio_vol_sharpe" onAsk={onAskMetric} value={pf.optimizer.available ? `${pf.optimizer.portfolio_vol_pct}% / ${pf.optimizer.portfolio_sharpe}` : '—'} />
+          <Stat label="Imminent Earnings" tip="imminent_earnings" onAsk={onAskMetric} value={`${pf.summary.imminent_earnings_count}`} sub="holdings ≤35d" />
         </div>
       )}
 
@@ -489,7 +489,10 @@ export const PortfolioSection: React.FC<Props> = ({ dark, onSelectSymbol, onAskM
           {/* Sector Allocation & PyPortfolioOpt */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
             <div className="lg:col-span-5 card-surface p-5 sm:p-6">
-              <h3 className="font-serif-display text-2xl text-[var(--ink-primary)] mb-2">Sector Exposure</h3>
+              <h3 className="font-serif-display text-2xl text-[var(--ink-primary)] mb-2">
+                Sector Exposure
+                <InfoTip id="sector_exposure" onAsk={onAskMetric} />
+              </h3>
               <EChartBox option={sectorOption} height={250} />
             </div>
 
@@ -526,9 +529,12 @@ export const PortfolioSection: React.FC<Props> = ({ dark, onSelectSymbol, onAskM
   );
 };
 
-const Stat: React.FC<{ label: string; value: string; sub?: string; tone?: string }> = ({ label, value, sub, tone }) => (
+const Stat: React.FC<{ label: string; value: string; sub?: string; tone?: string; tip?: string; onAsk?: (id: string) => void }> = ({ label, value, sub, tone, tip, onAsk }) => (
   <div className="card-surface px-4 py-3">
-    <div className="text-[10px] uppercase tracking-wider text-[var(--ink-muted)]">{label}</div>
+    <div className="text-[10px] uppercase tracking-wider text-[var(--ink-muted)] inline-flex items-center">
+      {label}
+      {tip && <InfoTip id={tip} onAsk={onAsk} />}
+    </div>
     <div className={`font-mono-num text-lg font-semibold mt-0.5 ${tone || 'text-[var(--ink-primary)]'}`}>{value}</div>
     {sub && <div className="text-[10px] text-[var(--ink-muted)] font-mono-num">{sub}</div>}
   </div>

@@ -5,6 +5,7 @@ import {
   analyzeStock,
   fetchAuthMe,
   fetchPortfolioSymbol,
+  fetchTopBuys,
   fetchTrendingTickers,
   fetchUserWatchlist,
   logoutUser,
@@ -26,7 +27,7 @@ import { SearchHeader } from './components/SearchHeader';
 import { SellReadinessHero } from './components/SellReadinessHero';
 import { WatchlistCompareModal } from './components/WatchlistCompareModal';
 import { WhatIfLabSection } from './components/WhatIfLabSection';
-import type { AnalysisResponse, AuthUser, DisciplineConfig, TrendingResponse } from './types';
+import type { AnalysisResponse, AuthUser, DisciplineConfig, TopBuysResponse, TrendingResponse } from './types';
 
 type TabKey = 'overview' | 'business' | 'earnings' | 'macro' | 'whatif' | 'backtest' | 'portfolio';
 
@@ -74,6 +75,8 @@ export function App() {
   const [watchlistOpen, setWatchlistOpen] = useState(false);
   const [trending, setTrending] = useState<TrendingResponse | null>(null);
   const [trendingLoading, setTrendingLoading] = useState(false);
+  const [topBuys, setTopBuys] = useState<TopBuysResponse | null>(null);
+  const [topBuysLoading, setTopBuysLoading] = useState(false);
   const [watchlist, setWatchlist] = useState<string[]>(() => {
     try {
       const saved = JSON.parse(localStorage.getItem('exitlens_watchlist') || 'null');
@@ -145,8 +148,26 @@ export function App() {
     }
   };
 
+  const loadTopBuys = async (refresh = false) => {
+    setTopBuysLoading(true);
+    try {
+      const res = await fetchTopBuys(20, refresh);
+      setTopBuys(res);
+      if (res.scanning && res.items.length < 20) {
+        setTimeout(() => {
+          fetchTopBuys(20, false).then(setTopBuys).catch(() => {});
+        }, 12000);
+      }
+    } catch {
+      // silent degradation
+    } finally {
+      setTopBuysLoading(false);
+    }
+  };
+
   useEffect(() => {
     loadTrending(false);
+    loadTopBuys(false);
     fetchAuthMe().then((u) => {
       setUser(u);
       if (!u && tab === 'portfolio') setTab('overview');
@@ -249,6 +270,9 @@ export function App() {
         watchlistCount={watchlist.length}
         trending={trending}
         trendingLoading={trendingLoading}
+        topBuys={topBuys}
+        topBuysLoading={topBuysLoading}
+        onRefreshTopBuys={() => loadTopBuys(true)}
         activeStock={
           data
             ? {
@@ -333,8 +357,8 @@ export function App() {
                 <div ref={disciplineRef}>
                   <DisciplinePanel data={data} config={currentDiscipline} onChange={updateDiscipline} schwabMatch={schwabMatch} onAskMetric={openAskForMetric} />
                 </div>
-                <PriceEventsChart data={data} dark={dark} />
-                <MultiLensCard lenses={data.multi_lens} />
+                <PriceEventsChart data={data} dark={dark} onAskMetric={openAskForMetric} />
+                <MultiLensCard lenses={data.multi_lens} symbol={data.symbol} onAskMetric={openAskForMetric} />
               </div>
             )}
 

@@ -30,6 +30,17 @@ export const SellReadinessHero: React.FC<Props> = ({ data, discipline, isWatchli
   const targetHit = tgt > 0 && gainPct !== null && gainPct >= tgt;
 
   const upsidePct = quote.target_mean_price && quote.price ? (quote.target_mean_price / quote.price - 1) * 100 : null;
+  const lo52 = quote.fifty_two_week_low;
+  const hi52 = quote.fifty_two_week_high;
+  const has52w = lo52 !== null && hi52 !== null && hi52 > lo52;
+  const pos52w = has52w ? Math.max(0, Math.min(100, ((quote.price - lo52) / (hi52 - lo52)) * 100)) : 50;
+  const pctFromLow = lo52 && lo52 > 0 ? ((quote.price / lo52) - 1) * 100 : null;
+  const pctFromHigh = hi52 && hi52 > 0 ? ((quote.price / hi52) - 1) * 100 : null;
+  const analystSub = [
+    upsidePct !== null ? `${fmtPct(upsidePct)}` : null,
+    quote.analyst_count ? `${quote.analyst_count} analysts` : null,
+    quote.target_low_price && quote.target_high_price ? `$${Math.round(quote.target_low_price)}–$${Math.round(quote.target_high_price)}` : null,
+  ].filter(Boolean).join(' · ');
 
   return (
     <section className="grid grid-cols-1 lg:grid-cols-12 gap-5">
@@ -116,15 +127,43 @@ export const SellReadinessHero: React.FC<Props> = ({ data, discipline, isWatchli
           )}
         </div>
 
+        {/* 52-Week Price Range Bar */}
+        {has52w && (
+          <div className="rounded-xl bg-[var(--bg-subtle)]/70 border border-[var(--border-subtle)] px-3.5 py-2.5 space-y-1.5">
+            <div className="flex items-center justify-between text-[11px] flex-wrap gap-1">
+              <span className="font-semibold text-[var(--ink-primary)] inline-flex items-center">
+                52-Week Range
+                <InfoTip id="range_52w" symbol={company.symbol} onAsk={onAskMetric} />
+              </span>
+              <span className="font-mono-num text-[10px] text-[var(--ink-muted)]">
+                {pos52w.toFixed(0)}% of range
+                {pctFromLow !== null && <span className="ml-2 text-emerald-600 dark:text-emerald-400">+{pctFromLow.toFixed(1)}% vs low</span>}
+                {pctFromHigh !== null && <span className="ml-2 text-rose-600 dark:text-rose-400">{pctFromHigh.toFixed(1)}% vs high</span>}
+              </span>
+            </div>
+            <div className="flex items-center gap-2.5 font-mono-num text-xs">
+              <span className="text-[var(--ink-muted)] shrink-0">{fmtPrice(lo52)}</span>
+              <div className="relative flex-1 h-2 rounded-full bg-gradient-to-r from-emerald-500/25 via-amber-400/25 to-rose-500/30 border border-[var(--border-subtle)]">
+                <div
+                  className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-3.5 h-3.5 rounded-full bg-slate-900 dark:bg-amber-300 border-2 border-white dark:border-slate-900 shadow"
+                  style={{ left: `${pos52w}%` }}
+                  title={`Current: ${fmtPrice(quote.price)} (${pos52w.toFixed(0)}% of 52W range)`}
+                />
+              </div>
+              <span className="text-[var(--ink-muted)] shrink-0">{fmtPrice(hi52)}</span>
+            </div>
+          </div>
+        )}
+
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2 border-t border-[var(--border-subtle)]">
-          <MetricCell label="Market Cap" value={fmtMoney(quote.market_cap)} />
-          <MetricCell label="Fwd P/E · EV/Rev" value={`${quote.forward_pe ? quote.forward_pe.toFixed(1) + 'x' : '—'} · ${quote.ev_to_revenue ? quote.ev_to_revenue.toFixed(1) + 'x' : '—'}`} />
-          <MetricCell label="Rev DCF Implied G" value={data.reverse_dcf.available ? `${data.reverse_dcf.implied_10y_growth_pct}%/yr` : '—'} sub="10Y priced in" />
-          <MetricCell label="Analyst Target" value={quote.target_mean_price ? fmtPrice(quote.target_mean_price) : '—'} sub={upsidePct !== null ? `${fmtPct(upsidePct)} implied` : undefined} tone={upsidePct !== null ? clsTone(upsidePct) : undefined} />
-          <MetricCell label="1M / 3M Return" value={`${fmtPct(technicals.ret_1m_pct)} / ${fmtPct(technicals.ret_3m_pct)}`} />
-          <MetricCell label="RSI (14) · OBV" value={`${technicals.rsi14?.toFixed(0) ?? '—'} · ${technicals.obv_trend === 'accumulation' ? 'Acc' : 'Dist'}`} />
-          <MetricCell label="Insider (Form 4)" value={data.insiders.signal.replace('_', ' ')} tone={data.insiders.signal.includes('buy') ? 'text-emerald-600 dark:text-emerald-400' : data.insiders.signal.includes('sell') ? 'text-rose-600 dark:text-rose-400' : undefined} />
-          <MetricCell label="60D Backtest Sell Hit" value={data.backtest.horizons?.['60']?.sell_hit_rate_pct !== null && data.backtest.horizons?.['60']?.sell_hit_rate_pct !== undefined ? `${data.backtest.horizons['60'].sell_hit_rate_pct}%` : '—'} sub={`Sharpe ${data.risk_profile.sharpe_5y ?? '—'}`} />
+          <MetricCell label="Market Cap" tip="market_cap" symbol={company.symbol} onAsk={onAskMetric} value={fmtMoney(quote.market_cap)} />
+          <MetricCell label="Fwd P/E · EV/Rev" tip="fwd_pe_ev_rev" symbol={company.symbol} onAsk={onAskMetric} value={`${quote.forward_pe ? quote.forward_pe.toFixed(1) + 'x' : '—'} · ${quote.ev_to_revenue ? quote.ev_to_revenue.toFixed(1) + 'x' : '—'}`} />
+          <MetricCell label="Rev DCF Implied G" tip="reverse_dcf" symbol={company.symbol} onAsk={onAskMetric} value={data.reverse_dcf.available ? `${data.reverse_dcf.implied_10y_growth_pct}%/yr` : '—'} sub="10Y priced in" />
+          <MetricCell label="Analyst Target" tip="analyst_target" symbol={company.symbol} onAsk={onAskMetric} value={quote.target_mean_price ? fmtPrice(quote.target_mean_price) : '—'} sub={analystSub || undefined} tone={upsidePct !== null ? clsTone(upsidePct) : undefined} />
+          <MetricCell label="1M / 3M Return" tip="momentum_returns" symbol={company.symbol} onAsk={onAskMetric} value={`${fmtPct(technicals.ret_1m_pct)} / ${fmtPct(technicals.ret_3m_pct)}`} />
+          <MetricCell label="RSI (14) · OBV" tip="rsi_obv" symbol={company.symbol} onAsk={onAskMetric} value={`${technicals.rsi14?.toFixed(0) ?? '—'} · ${technicals.obv_trend === 'accumulation' ? 'Acc' : 'Dist'}`} />
+          <MetricCell label="Insider (Form 4)" tip="form4_insiders" symbol={company.symbol} onAsk={onAskMetric} value={data.insiders.signal.replace('_', ' ')} tone={data.insiders.signal.includes('buy') ? 'text-emerald-600 dark:text-emerald-400' : data.insiders.signal.includes('sell') ? 'text-rose-600 dark:text-rose-400' : undefined} />
+          <MetricCell label="60D Backtest Sell Hit" tip="backtest_sell_hit" symbol={company.symbol} onAsk={onAskMetric} value={data.backtest.horizons?.['60']?.sell_hit_rate_pct !== null && data.backtest.horizons?.['60']?.sell_hit_rate_pct !== undefined ? `${data.backtest.horizons['60'].sell_hit_rate_pct}%` : '—'} sub={`Sharpe ${data.risk_profile.sharpe_5y ?? '—'}`} />
         </div>
       </div>
 
@@ -191,10 +230,13 @@ const MiniRing: React.FC<{ score: number; label: string; color: string }> = ({ s
   );
 };
 
-const MetricCell: React.FC<{ label: string; value: string; sub?: string; tone?: string }> = ({ label, value, sub, tone }) => (
+const MetricCell: React.FC<{ label: string; value: string; sub?: string; tone?: string; tip?: string; symbol?: string; onAsk?: (id: string) => void }> = ({ label, value, sub, tone, tip, symbol, onAsk }) => (
   <div className="flex flex-col">
-    <span className="text-[10px] uppercase tracking-wider text-[var(--ink-muted)]">{label}</span>
+    <span className="text-[10px] uppercase tracking-wider text-[var(--ink-muted)] inline-flex items-center">
+      {label}
+      {tip && <InfoTip id={tip} symbol={symbol} onAsk={onAsk} />}
+    </span>
     <span className={`font-mono-num text-sm font-semibold mt-0.5 capitalize ${tone || 'text-[var(--ink-primary)]'}`}>{value}</span>
-    {sub && <span className="text-[10px] text-[var(--ink-muted)] font-mono-num">{sub}</span>}
+    {sub && <span className="text-[10px] text-[var(--ink-muted)] font-mono-num truncate" title={sub}>{sub}</span>}
   </div>
 );

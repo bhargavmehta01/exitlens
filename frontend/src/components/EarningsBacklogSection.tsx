@@ -214,7 +214,10 @@ export const EarningsBacklogSection: React.FC<Props> = ({ data, dark, onAskMetri
         <div className="card-surface p-5 sm:p-6 space-y-3">
           <div className="flex items-start justify-between gap-2 flex-wrap">
             <div>
-              <h3 className="font-serif-display text-2xl text-[var(--ink-primary)]">Historical Earnings Playbook</h3>
+              <h3 className="font-serif-display text-2xl text-[var(--ink-primary)]">
+                Historical Earnings Playbook
+                <InfoTip id="earnings_playbook" symbol={data.symbol} onAsk={onAskMetric} />
+              </h3>
               <p className="text-xs text-[var(--ink-muted)]">Pre-10D run-up vs post-earnings T+1D gap &amp; T+5D drift</p>
             </div>
             {ep.summary.sell_the_news_flag && (
@@ -759,7 +762,10 @@ export const EarningsBacklogSection: React.FC<Props> = ({ data, dark, onAskMetri
         <div className="flex items-center justify-between flex-wrap gap-2 mb-3">
           <div className="flex items-center gap-2">
             <Newspaper className="w-4 h-4 text-[var(--accent-gold)]" />
-            <h3 className="font-serif-display text-2xl text-[var(--ink-primary)]">Recent Catalysts &amp; Headline Sentiment</h3>
+            <h3 className="font-serif-display text-2xl text-[var(--ink-primary)]">
+              Recent Catalysts &amp; Headline Sentiment
+              <InfoTip id="news_sentiment" symbol={data.symbol} onAsk={onAskMetric} />
+            </h3>
           </div>
           {news_sentiment && (
             <span className={`px-2.5 py-0.5 rounded-full text-xs font-semibold border font-mono-num ${

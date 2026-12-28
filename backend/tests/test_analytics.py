@@ -20,6 +20,7 @@ from app.services.market_data import fetch_peer_pulse, fetch_trending_tickers, s
 from app.services.politicians import fetch_politician_trades, fetch_recent_congress_trades
 from app.services.portfolio import init_portfolio_db
 from app.services.schwab import init_schwab_db
+from app.services.top_buys import get_top_buys
 
 
 def _assert_no_nan_inf(obj, path="root"):
@@ -114,6 +115,31 @@ def test_analyze_net_v3_all_modules():
     assert 0 <= acc["piotroski"]["score"] <= 9
     assert len(acc["piotroski"]["criteria"]) == 9
     assert "altman_z" in acc
+
+    # Walk-forward ML Conformal 60D Price Target
+    ml = res["ml_forecast"]
+    print(
+        "NET ML 60D:",
+        ml.get("available"),
+        ml.get("low_80_price"),
+        ml.get("median_price"),
+        ml.get("high_80_price"),
+        "P(up):",
+        ml.get("prob_up_60d_pct"),
+        "dir_acc:",
+        ml.get("cal_directional_acc_pct"),
+        "MAE:",
+        ml.get("cal_mae_pct"),
+    )
+    assert ml["available"] is True
+    assert ml["low_80_price"] < ml["median_price"] < ml["high_80_price"]
+    assert 0 <= ml["prob_up_60d_pct"] <= 100
+    assert ml["cal_samples"] >= 30
+
+    # Top-buys structure check
+    tb = get_top_buys(limit=10, force_refresh=False)
+    _assert_no_nan_inf(tb)
+    assert "items" in tb and "universe_size" in tb
 
 
 def test_politician_trades_and_community_radar():

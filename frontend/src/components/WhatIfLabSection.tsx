@@ -4,6 +4,7 @@ import { Calculator, Sliders } from 'lucide-react';
 import type { AnalysisResponse } from '../types';
 import { EChartBox } from './EChartBox';
 import { InfoTip } from './InfoTip';
+import { WeightSpacePolicyLab } from './WeightSpacePolicyLab';
 import { clsTone, fmtMoney, fmtPct, fmtPrice } from '../utils/format';
 
 interface Props {
@@ -189,7 +190,10 @@ export const WhatIfLabSection: React.FC<Props> = ({ data, dark }) => {
         </div>
 
         <div className="lg:col-span-7 card-surface p-5 sm:p-6">
-          <h3 className="font-serif-display text-2xl text-[var(--ink-primary)]">Valuation Upside / Downside Heatmap</h3>
+          <h3 className="font-serif-display text-2xl text-[var(--ink-primary)]">
+            Valuation Upside / Downside Heatmap
+            <InfoTip id="val_heatmap" symbol={data.symbol} />
+          </h3>
           <p className="text-xs text-[var(--ink-muted)] mb-2">
             10Y Revenue Growth vs Target FCF Margin at {wacc.toFixed(1)}% WACC (green = undervalued, red = stretched)
           </p>
@@ -201,7 +205,10 @@ export const WhatIfLabSection: React.FC<Props> = ({ data, dark }) => {
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
         <div className="card-surface p-5 sm:p-6 space-y-4">
           <div>
-            <h3 className="font-serif-display text-2xl text-[var(--ink-primary)]">Macro Rate &amp; CPI Shock Simulator</h3>
+            <h3 className="font-serif-display text-2xl text-[var(--ink-primary)]">
+              Macro Rate &amp; CPI Shock Simulator
+              <InfoTip id="macro_shock_sim" symbol={data.symbol} />
+            </h3>
             <p className="text-xs text-[var(--ink-muted)]">
               Uses {data.symbol}&apos;s 5Y OLS market-adjusted betas + cash materiality gate ({def.cash_is_material ? '≥10% assets' : '<10% assets — non-core'})
             </p>
@@ -231,7 +238,10 @@ export const WhatIfLabSection: React.FC<Props> = ({ data, dark }) => {
           <div>
             <div className="flex items-center gap-2">
               <Calculator className="w-4 h-4 text-[var(--accent-gold)]" />
-              <h3 className="font-serif-display text-2xl text-[var(--ink-primary)]">EPS × P/E Scenario Range</h3>
+              <h3 className="font-serif-display text-2xl text-[var(--ink-primary)]">
+                EPS × P/E Scenario Range
+                <InfoTip id="eps_pe_range" symbol={data.symbol} />
+              </h3>
             </div>
             <p className="text-xs text-[var(--ink-muted)]">
               Seeded from peer forward P/E 25th–75th percentiles ({def.peer_pe_p25}x–{def.peer_pe_p75}x)
@@ -313,6 +323,9 @@ export const WhatIfLabSection: React.FC<Props> = ({ data, dark }) => {
           <div className="subtle-surface p-3"><div className="text-[10px] font-sans text-[var(--ink-muted)] uppercase">Tax-Wait Cushion</div><div className="text-lg font-semibold text-[var(--accent-gold)] mt-0.5">-{breakevenDrop.toFixed(1)}%</div></div>
         </div>
       </div>
+
+      {/* 4. Weight-Space Programming (WSP) Neural Policy Lab */}
+      <WeightSpacePolicyLab data={data} />
     </section>
   );
 };

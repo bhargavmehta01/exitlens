@@ -227,14 +227,16 @@ export const MacroImpactSection: React.FC<Props> = ({ data, dark, onAskMetric })
         <MacroTile label="10Y Treasury" value={snap.us10y !== null ? `${snap.us10y.toFixed(2)}%` : '—'} sub={snap.us10y_3m_chg !== null ? `3M: ${snap.us10y_3m_chg > 0 ? '+' : ''}${snap.us10y_3m_chg.toFixed(2)}pp` : undefined} />
         <MacroTile label="Headline CPI YoY" value={snap.cpi_yoy !== null ? `${snap.cpi_yoy.toFixed(2)}%` : '—'} sub={snap.cpi_regime} />
         <MacroTile label="Core CPI YoY" value={snap.core_cpi_yoy !== null ? `${snap.core_cpi_yoy.toFixed(2)}%` : '—'} />
-        <MacroTile label="VIX Volatility" value={snap.vix !== null ? snap.vix.toFixed(1) : '—'} sub={snap.vix_regime} />
-        <MacroTile label="10Y–3M Curve" value={snap.yield_curve_10y_3m !== null ? `${snap.yield_curve_10y_3m > 0 ? '+' : ''}${snap.yield_curve_10y_3m.toFixed(2)}%` : '—'} sub={snap.yield_curve_10y_3m !== null && snap.yield_curve_10y_3m < 0 ? 'Inverted' : 'Positive slope'} />
+        <MacroTile label="VIX Volatility" tip="vix_vol" symbol={data.symbol} value={snap.vix !== null ? snap.vix.toFixed(1) : '—'} sub={snap.vix_regime} />
+        <MacroTile label="10Y–3M Curve" tip="yield_curve" symbol={data.symbol} value={snap.yield_curve_10y_3m !== null ? `${snap.yield_curve_10y_3m > 0 ? '+' : ''}${snap.yield_curve_10y_3m.toFixed(2)}%` : '—'} sub={snap.yield_curve_10y_3m !== null && snap.yield_curve_10y_3m < 0 ? 'Inverted' : 'Positive slope'} />
       </div>
 
       {/* OLS Beta Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <BetaCard
           title="Market Beta (S&P 500)"
+          tip="market_beta"
+          symbol={data.symbol}
           value={ols.beta_spx !== null ? `${ols.beta_spx.toFixed(2)}x` : '—'}
           desc={`Model R² = ${ols.r_squared ?? '—'} across ${ols.n_months} monthly observations.`}
         />
@@ -256,6 +258,8 @@ export const MacroImpactSection: React.FC<Props> = ({ data, dark, onAskMetric })
         />
         <BetaCard
           title="Raw Corr. vs EFFR / CPI"
+          tip="raw_macro_corr"
+          symbol={data.symbol}
           value={`${ma.correlations?.d_effr?.toFixed(2) ?? '—'} / ${ma.correlations?.d_cpi?.toFixed(2) ?? '—'}`}
           desc={`Corr. vs VIX: ${ma.correlations?.vix?.toFixed(2) ?? '—'} · vs S&P 500: ${ma.correlations?.spx?.toFixed(2) ?? '—'}`}
         />
@@ -343,7 +347,10 @@ export const MacroImpactSection: React.FC<Props> = ({ data, dark, onAskMetric })
           <div className="card-surface p-5 sm:p-6">
             <div className="flex items-center gap-2 mb-1">
               <Activity className="w-4 h-4 text-indigo-500" />
-              <h3 className="font-serif-display text-2xl text-[var(--ink-primary)]">6M Rolling Rate Correlation</h3>
+              <h3 className="font-serif-display text-2xl text-[var(--ink-primary)]">
+                6M Rolling Rate Correlation
+                <InfoTip id="rolling_corr_10y" symbol={data.symbol} onAsk={onAskMetric} />
+              </h3>
             </div>
             <p className="text-xs text-[var(--ink-muted)] mb-2">
               Below 0 = stock drops when 10Y yields jump · Above 0 = benefits from rising yields
@@ -517,9 +524,12 @@ export const MacroImpactSection: React.FC<Props> = ({ data, dark, onAskMetric })
   );
 };
 
-const MacroTile: React.FC<{ label: string; value: string; sub?: string }> = ({ label, value, sub }) => (
+const MacroTile: React.FC<{ label: string; value: string; sub?: string; tip?: string; symbol?: string }> = ({ label, value, sub, tip, symbol }) => (
   <div className="card-surface px-4 py-3">
-    <div className="text-[10px] uppercase tracking-wider text-[var(--ink-muted)]">{label}</div>
+    <div className="text-[10px] uppercase tracking-wider text-[var(--ink-muted)] inline-flex items-center">
+      {label}
+      {tip && <InfoTip id={tip} symbol={symbol} />}
+    </div>
     <div className="font-mono-num text-xl font-semibold text-[var(--ink-primary)] mt-0.5">{value}</div>
     {sub && <div className="text-[10px] text-[var(--ink-muted)] truncate">{sub}</div>}
   </div>

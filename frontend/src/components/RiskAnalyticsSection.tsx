@@ -230,11 +230,97 @@ export const RiskAnalyticsSection: React.FC<Props> = ({ data, dark, onAskMetric 
         </div>
       )}
 
+      {/* ML Conformal 60-Day Price Target (TabPFN / vegaml / Prophet inspired) */}
+      {data.ml_forecast?.available && (() => {
+        const ml = data.ml_forecast!;
+        const lo90 = ml.low_90_price ?? ml.low_80_price ?? 0;
+        const hi90 = ml.high_90_price ?? ml.high_80_price ?? 1;
+        const span = Math.max(0.01, hi90 - lo90);
+        const pct = (px?: number | null) => Math.max(0, Math.min(100, (((px ?? lo90) - lo90) / span) * 100));
+        return (
+          <div className="card-surface p-5 sm:p-6 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-2">
+              <div>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <TrendingUp className="w-4 h-4 text-sky-500" />
+                  <h3 className="font-serif-display text-2xl text-[var(--ink-primary)]">
+                    ML Conformal 60-Day Price Target
+                    <InfoTip id="ml_conformal_target" symbol={data.symbol} onAsk={onAskMetric} />
+                  </h3>
+                </div>
+                <p className="text-xs text-[var(--ink-muted)] mt-0.5">{ml.model}</p>
+              </div>
+              <div className="flex items-center gap-2 flex-wrap font-mono-num text-xs">
+                <span className={`px-2.5 py-1 rounded-full font-semibold border ${(ml.prob_up_60d_pct ?? 50) >= 55 ? 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 border-emerald-500/30' : (ml.prob_up_60d_pct ?? 50) <= 45 ? 'bg-rose-500/12 text-rose-700 dark:text-rose-300 border-rose-500/30' : 'bg-[var(--bg-subtle)] text-[var(--ink-primary)] border-[var(--border-subtle)]'}`}>
+                  P(Up 60D): {ml.prob_up_60d_pct}%
+                </span>
+                <span className="px-2.5 py-1 rounded-full bg-[var(--bg-subtle)] border border-[var(--border-subtle)] text-[var(--ink-muted)]">
+                  OOS Dir Acc: <strong className="text-[var(--ink-primary)]">{ml.cal_directional_acc_pct}%</strong> · MAE: {ml.cal_mae_pct}%
+                </span>
+              </div>
+            </div>
+
+            <div className="subtle-surface p-4 space-y-2.5">
+              <div className="flex items-center justify-between text-xs font-mono-num">
+                <span className="text-[var(--ink-muted)]">90% low: <strong>{fmtPrice(ml.low_90_price)}</strong></span>
+                <span className="text-[var(--ink-primary)]">Median 60D: <strong className="text-sky-600 dark:text-sky-400">{fmtPrice(ml.median_price)}</strong> ({fmtPct(ml.pred_ret_60d_pct)})</span>
+                <span className="text-[var(--ink-muted)]">90% high: <strong>{fmtPrice(ml.high_90_price)}</strong></span>
+              </div>
+              <div className="relative h-4 rounded-full bg-[var(--bg-card)] border border-[var(--border-subtle)]">
+                <div
+                  className="absolute top-0 bottom-0 rounded-full bg-sky-500/25 border border-sky-500/40"
+                  style={{ left: `${pct(ml.low_80_price)}%`, width: `${Math.max(2, pct(ml.high_80_price) - pct(ml.low_80_price))}%` }}
+                  title={`80% Conformal Band: ${fmtPrice(ml.low_80_price)} – ${fmtPrice(ml.high_80_price)}`}
+                />
+                <div
+                  className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-3.5 h-3.5 rounded-full bg-sky-500 border-2 border-white dark:border-slate-900 shadow"
+                  style={{ left: `${pct(ml.median_price)}%` }}
+                  title={`ML Median: ${fmtPrice(ml.median_price)}`}
+                />
+                <div
+                  className="absolute -top-1 -bottom-1 -translate-x-1/2 w-0.5 bg-slate-900 dark:bg-amber-300"
+                  style={{ left: `${pct(ml.current_price)}%` }}
+                  title={`Current Price: ${fmtPrice(ml.current_price)}`}
+                />
+                {ml.analyst_target && ml.analyst_target >= lo90 && ml.analyst_target <= hi90 && (
+                  <div
+                    className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-2.5 h-2.5 rotate-45 bg-amber-500 border border-white"
+                    style={{ left: `${pct(ml.analyst_target)}%` }}
+                    title={`Wall Street Consensus: ${fmtPrice(ml.analyst_target)}`}
+                  />
+                )}
+              </div>
+              <div className="flex items-center justify-between text-[10px] font-mono-num text-[var(--ink-muted)] flex-wrap gap-2">
+                <span>80% Band: <strong className="text-[var(--ink-primary)]">{fmtPrice(ml.low_80_price)} – {fmtPrice(ml.high_80_price)}</strong></span>
+                <span>Line = Today ({fmtPrice(ml.current_price)}) · Circle = ML Median{ml.analyst_target ? ` · Diamond = Analyst Consensus (${fmtPrice(ml.analyst_target)})` : ''}</span>
+              </div>
+            </div>
+
+            {(ml.top_drivers || []).length > 0 && (
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+                {ml.top_drivers!.map((drv) => (
+                  <div key={drv.feature} className="subtle-surface px-3 py-2">
+                    <div className="text-[10px] text-[var(--ink-muted)] truncate">{drv.feature}</div>
+                    <div className={`font-mono-num font-semibold mt-0.5 ${drv.direction === 'bullish' ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>
+                      {drv.impact_pct >= 0 ? '+' : ''}{drv.impact_pct.toFixed(2)}%
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+            <p className="text-[10px] text-[var(--ink-muted)]">{ml.caveat}</p>
+          </div>
+        );
+      })()}
+
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
         <div className="card-surface p-5 sm:p-6">
           <div className="flex items-center gap-2 mb-1">
             <ShieldAlert className="w-4 h-4 text-rose-500" />
-            <h3 className="font-serif-display text-2xl text-[var(--ink-primary)]">Underwater Drawdown vs S&amp;P 500</h3>
+            <h3 className="font-serif-display text-2xl text-[var(--ink-primary)]">
+              Underwater Drawdown vs S&amp;P 500
+              <InfoTip id="underwater_dd" symbol={data.symbol} onAsk={onAskMetric} />
+            </h3>
           </div>
           <p className="text-xs text-[var(--ink-muted)] mb-2">
             Shows how deep and long investors spent underwater relative to the broad market

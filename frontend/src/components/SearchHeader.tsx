@@ -19,12 +19,13 @@ import {
   X,
 } from 'lucide-react';
 import { searchStocks } from '../api';
-import type { AuthUser, SearchResult, TrendingCategoryKey, TrendingResponse } from '../types';
+import type { AuthUser, SearchResult, TopBuysResponse, TrendingCategoryKey, TrendingResponse } from '../types';
 
-type StripTab = 'watchlist' | TrendingCategoryKey;
+type StripTab = 'watchlist' | 'top_buys' | TrendingCategoryKey;
 
 const STRIP_TABS: { key: StripTab; label: string; icon?: React.ReactNode }[] = [
   { key: 'watchlist', label: 'Watchlist', icon: <Star className="w-3 h-3" /> },
+  { key: 'top_buys', label: 'Top 20 Buys', icon: <TrendingUp className="w-3 h-3 text-emerald-500" /> },
   { key: 'yahoo_trending', label: 'Yahoo Trending', icon: <Flame className="w-3 h-3 text-orange-500" /> },
   { key: 'most_actives', label: 'Most Active' },
   { key: 'day_gainers', label: 'Gainers', icon: <TrendingUp className="w-3 h-3 text-emerald-500" /> },
@@ -52,6 +53,8 @@ interface SearchHeaderProps {
   watchlistCount: number;
   trending: TrendingResponse | null;
   trendingLoading: boolean;
+  topBuys?: TopBuysResponse | null;
+  topBuysLoading?: boolean;
   activeStock?: ActiveStockContext | null;
   showActiveBar?: boolean;
   user: AuthUser | null;
@@ -60,6 +63,7 @@ interface SearchHeaderProps {
   onToggleWatchlist: (sym: string) => void;
   onRemoveWatchlist: (sym: string) => void;
   onRefreshTrending: () => void;
+  onRefreshTopBuys?: () => void;
   onScrollTop?: () => void;
   onOpenWatchlist: () => void;
   onJumpDiscipline: () => void;
@@ -76,6 +80,8 @@ export const SearchHeader: React.FC<SearchHeaderProps> = ({
   watchlistCount,
   trending,
   trendingLoading,
+  topBuys,
+  topBuysLoading,
   activeStock,
   showActiveBar,
   user,
@@ -84,6 +90,7 @@ export const SearchHeader: React.FC<SearchHeaderProps> = ({
   onToggleWatchlist,
   onRemoveWatchlist,
   onRefreshTrending,
+  onRefreshTopBuys,
   onScrollTop,
   onOpenWatchlist,
   onJumpDiscipline,
@@ -141,7 +148,9 @@ export const SearchHeader: React.FC<SearchHeaderProps> = ({
   };
 
   const activeTrendingItems =
-    stripTab !== 'watchlist' && trending?.categories ? trending.categories[stripTab] || [] : [];
+    stripTab !== 'watchlist' && stripTab !== 'top_buys' && trending?.categories
+      ? trending.categories[stripTab] || []
+      : [];
 
   return (
     <header className="sticky top-0 z-30 backdrop-blur-md bg-[var(--bg-canvas)]/92 border-b border-[var(--border-subtle)]">
@@ -287,7 +296,25 @@ export const SearchHeader: React.FC<SearchHeaderProps> = ({
                 </button>
               );
             })}
-            {stripTab !== 'watchlist' && (
+            {stripTab === 'top_buys' && (
+              <div className="ml-auto flex items-center gap-2 shrink-0">
+                {topBuys?.scanning && (
+                  <span className="text-[10px] font-mono-num text-[var(--accent-gold)] whitespace-nowrap">
+                    Scanning {topBuys.scanned_count}/{topBuys.universe_size}…
+                  </span>
+                )}
+                <button
+                  type="button"
+                  onClick={onRefreshTopBuys}
+                  disabled={topBuysLoading}
+                  className="p-1 rounded-md text-[var(--ink-muted)] hover:text-[var(--ink-primary)] disabled:opacity-40 cursor-pointer shrink-0"
+                  title="Rescan Top 20 Buy Stocks"
+                >
+                  <RefreshCw className={`w-3 h-3 ${topBuysLoading || topBuys?.scanning ? 'animate-spin' : ''}`} />
+                </button>
+              </div>
+            )}
+            {stripTab !== 'watchlist' && stripTab !== 'top_buys' && (
               <button
                 type="button"
                 onClick={onRefreshTrending}
@@ -358,6 +385,55 @@ export const SearchHeader: React.FC<SearchHeaderProps> = ({
                   })
                 )}
               </>
+            ) : stripTab === 'top_buys' ? (
+              (topBuys?.items || []).length === 0 ? (
+                <span className="text-[11px] text-[var(--ink-muted)] py-1">
+                  {topBuys?.scanning ? `Scanning 45-stock universe (${topBuys.scanned_count}/${topBuys.universe_size}) — top picks appear shortly…` : 'Click refresh to scan Top 20 Buy candidates.'}
+                </span>
+              ) : (
+                (topBuys?.items || []).map((item, idx) => {
+                  const active = currentSymbol === item.symbol;
+                  const saved = watchlist.includes(item.symbol);
+                  const tip = `#${idx + 1} · ${item.name} · ${item.action_zone} (Buy ${item.buy_score} / Sell ${item.sell_score}) · ${item.sector}${item.price ? ` · $${item.price.toFixed(2)}` : ''}${item.target_upside_pct != null ? ` · Analyst ${item.target_upside_pct >= 0 ? '+' : ''}${item.target_upside_pct}%` : ''}`;
+                  return (
+                    <div
+                      key={item.symbol}
+                      title={tip}
+                      className={`inline-flex items-center rounded-full text-xs whitespace-nowrap transition border shrink-0 ${
+                        active
+                          ? 'bg-slate-900 text-amber-100 border-slate-900 dark:bg-amber-300/20 dark:text-amber-200 dark:border-amber-300/40 font-medium'
+                          : 'bg-[var(--bg-card)] text-[var(--ink-primary)] border-[var(--border-subtle)] hover:border-emerald-500/50'
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onToggleWatchlist(item.symbol);
+                        }}
+                        title={saved ? `Remove ${item.symbol} from watchlist` : `Save ${item.symbol} to watchlist`}
+                        className="pl-2 pr-0.5 py-1 cursor-pointer"
+                      >
+                        <Star className={`w-3 h-3 ${saved ? 'fill-amber-400 text-amber-400' : 'text-[var(--ink-muted)] opacity-60 hover:opacity-100'}`} />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onSelectSymbol(item.symbol)}
+                        className="pl-1 pr-2.5 py-1 inline-flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <span className="font-mono-num text-[10px] text-[var(--ink-muted)]">#{idx + 1}</span>
+                        <span className="font-mono-num font-semibold">{item.symbol}</span>
+                        <span className={`font-mono-num text-[10px] font-semibold ${active ? 'text-emerald-300' : 'text-emerald-600 dark:text-emerald-400'}`}>
+                          B{item.buy_score}
+                        </span>
+                        <span className={`font-mono-num text-[10px] ${active ? 'text-rose-300' : 'text-rose-600/80 dark:text-rose-400/80'}`}>
+                          /S{item.sell_score}
+                        </span>
+                      </button>
+                    </div>
+                  );
+                })
+              )
             ) : trendingLoading && activeTrendingItems.length === 0 ? (
               <span className="text-[11px] text-[var(--ink-muted)] py-1">Loading live market movers…</span>
             ) : activeTrendingItems.length === 0 ? (
