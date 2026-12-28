@@ -25,6 +25,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY backend/pyproject.toml /app/pyproject.toml
 COPY backend/app /app/app
 RUN pip install --no-cache-dir --upgrade pip \
+    && pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu "torch>=2.2.0" \
     && pip install --no-cache-dir .
 
 COPY --from=frontend-builder /build/frontend/dist /app/static
