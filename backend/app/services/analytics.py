@@ -2169,7 +2169,7 @@ def _compute_stock_liquidity_sensitivity(
 def analyze_ticker(symbol: str, force_refresh: bool = False) -> dict[str, Any]:
     sym = symbol.upper().strip()
     cache = get_cache()
-    ck = f"analysis_v10_{sym}"
+    ck = f"analysis_v11_{sym}"
     if not force_refresh:
         cached = cache.get(ck)
         if cached:
@@ -2356,6 +2356,8 @@ def analyze_ticker(symbol: str, force_refresh: bool = False) -> dict[str, Any]:
                 "short_name": info.get("shortName") or sym,
                 "sector": info.get("sector"),
                 "industry": info.get("industry"),
+                "category": info.get("category"),
+                "quote_type": info.get("quote_type"),
                 "exchange": info.get("exchange"),
                 "country": info.get("country"),
                 "currency": info.get("currency", "USD"),
@@ -2421,7 +2423,7 @@ def analyze_ticker(symbol: str, force_refresh: bool = False) -> dict[str, Any]:
             "wsp_neural": wsp_neural,
             "seasonality": seasonality,
             "disclaimer": (
-                "ExitLens is for educational and analytical research only using public SEC EDGAR, NYFed, BLS, "
+                "Fulcrum is for educational and analytical research only using public SEC EDGAR, NYFed, BLS, "
                 "Capitol Trades (STOCK Act PTRs), ApeWisdom Reddit mentions, and market data. "
                 "It is not personalized investment, tax, or financial advice."
             ),

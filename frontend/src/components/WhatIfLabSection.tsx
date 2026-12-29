@@ -179,11 +179,17 @@ export const WhatIfLabSection: React.FC<Props> = ({ data, dark }) => {
 
           <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-4 flex items-center justify-between">
             <div>
-              <div className="text-[10px] uppercase tracking-wider text-[var(--ink-muted)]">Implied Fair Value</div>
+              <div className="text-[10px] uppercase tracking-wider text-[var(--ink-muted)] inline-flex items-center">
+                Implied Fair Value
+                <InfoTip id="reverse_dcf" symbol={data.symbol} />
+              </div>
               <div className="font-mono-num text-3xl font-bold text-[var(--ink-primary)]">{fmtPrice(fairPrice)}</div>
             </div>
             <div className="text-right">
-              <div className="text-[10px] uppercase tracking-wider text-[var(--ink-muted)]">vs Current Price</div>
+              <div className="text-[10px] uppercase tracking-wider text-[var(--ink-muted)] inline-flex items-center justify-end">
+                vs Current Price
+                <InfoTip id="reverse_dcf" symbol={data.symbol} />
+              </div>
               <div className={`font-mono-num text-xl font-bold ${clsTone(fairUpside)}`}>{fmtPct(fairUpside)}</div>
             </div>
           </div>

@@ -201,10 +201,10 @@ export const EarningsBacklogSection: React.FC<Props> = ({ data, dark, onAskMetri
           {ur.available && ur.latest && (
             <>
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs font-mono-num">
-                <Pill label="RPO Order Book" value={ur.latest.rpo ? fmtMoney(ur.latest.rpo) : '—'} sub={fmtPct(ur.latest.rpo_yoy_pct)} />
-                <Pill label="Deferred Rev" value={fmtMoney(ur.latest.deferred_revenue)} sub={fmtPct(ur.latest.deferred_yoy_pct)} />
-                <Pill label="Book-to-Bill" value={ur.latest.book_to_bill_x ? `${ur.latest.book_to_bill_x.toFixed(2)}x` : '—'} sub="Billings/Rev" />
-                <Pill label="Backlog Cover" value={ur.latest.backlog_coverage_x ? `${ur.latest.backlog_coverage_x.toFixed(2)}x` : '—'} sub="of Q rev" />
+                <Pill label="RPO Order Book" tip="rpo_order_book" symbol={data.symbol} onAsk={onAskMetric} value={ur.latest.rpo ? fmtMoney(ur.latest.rpo) : '—'} sub={fmtPct(ur.latest.rpo_yoy_pct)} />
+                <Pill label="Deferred Rev" tip="deferred_rev" symbol={data.symbol} onAsk={onAskMetric} value={fmtMoney(ur.latest.deferred_revenue)} sub={fmtPct(ur.latest.deferred_yoy_pct)} />
+                <Pill label="Book-to-Bill" tip="book_to_bill" symbol={data.symbol} onAsk={onAskMetric} value={ur.latest.book_to_bill_x ? `${ur.latest.book_to_bill_x.toFixed(2)}x` : '—'} sub="Billings/Rev" />
+                <Pill label="Backlog Cover" tip="backlog_coverage" symbol={data.symbol} onAsk={onAskMetric} value={ur.latest.backlog_coverage_x ? `${ur.latest.backlog_coverage_x.toFixed(2)}x` : '—'} sub="of Q rev" />
               </div>
               <EChartBox option={backlogChartOption} height={240} />
             </>
@@ -227,10 +227,10 @@ export const EarningsBacklogSection: React.FC<Props> = ({ data, dark, onAskMetri
             )}
           </div>
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs font-mono-num">
-            <Pill label="Beat Rate" value={ep.summary.beat_rate_pct !== null ? `${ep.summary.beat_rate_pct}%` : '—'} />
-            <Pill label="Avg Pre-10D" value={fmtPct(ep.summary.avg_pre_10d_pct)} tone={clsTone(ep.summary.avg_pre_10d_pct)} />
-            <Pill label="Avg Beat T+1" value={fmtPct(ep.summary.avg_beat_post_1d_pct)} tone={clsTone(ep.summary.avg_beat_post_1d_pct)} />
-            <Pill label="10th-pct Gap" value={ep.summary.worst_10pct_gap_pct !== null ? `-${ep.summary.worst_10pct_gap_pct}%` : '—'} />
+            <Pill label="Beat Rate" tip="earn_beat_rate" symbol={data.symbol} onAsk={onAskMetric} value={ep.summary.beat_rate_pct !== null ? `${ep.summary.beat_rate_pct}%` : '—'} />
+            <Pill label="Avg Pre-10D" tip="earn_pre10d" symbol={data.symbol} onAsk={onAskMetric} value={fmtPct(ep.summary.avg_pre_10d_pct)} tone={clsTone(ep.summary.avg_pre_10d_pct)} />
+            <Pill label="Avg Beat T+1" tip="earn_post1d" symbol={data.symbol} onAsk={onAskMetric} value={fmtPct(ep.summary.avg_beat_post_1d_pct)} tone={clsTone(ep.summary.avg_beat_post_1d_pct)} />
+            <Pill label="10th-pct Gap" tip="earn_10pct_gap" symbol={data.symbol} onAsk={onAskMetric} value={ep.summary.worst_10pct_gap_pct !== null ? `-${ep.summary.worst_10pct_gap_pct}%` : '—'} />
           </div>
           <EChartBox option={earningsChartOption} height={240} />
         </div>
@@ -469,22 +469,34 @@ export const EarningsBacklogSection: React.FC<Props> = ({ data, dark, onAskMetri
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs font-mono-num">
               <Pill
                 label="12M Buys / Sells"
+                tip="pol_buys_sells"
+                symbol={data.symbol}
+                onAsk={onAskMetric}
                 value={`${politicians.recent_12m_buys} / ${politicians.recent_12m_sells}`}
                 sub={`${politicians.unique_buyers_12m}B · ${politicians.unique_sellers_12m}S members`}
               />
               <Pill
                 label="12M Est. Volume"
+                tip="pol_volume"
+                symbol={data.symbol}
+                onAsk={onAskMetric}
                 value={fmtMoney(politicians.recent_12m_buy_usd, 0)}
                 sub={`vs ${fmtMoney(politicians.recent_12m_sell_usd, 0)} sold`}
               />
               <Pill
                 label="Party Split (12M)"
+                tip="pol_party_split"
+                symbol={data.symbol}
+                onAsk={onAskMetric}
                 value={`D ${politicians.dem_buys_12m}/${politicians.dem_sells_12m} · R ${politicians.rep_buys_12m}/${politicians.rep_sells_12m}`}
                 sub={politicians.bipartisan_buying ? 'Bipartisan Buying' : politicians.bipartisan_selling ? 'Bipartisan Selling' : 'B/S count'}
                 tone={politicians.bipartisan_buying ? 'text-emerald-600 dark:text-emerald-400' : politicians.bipartisan_selling ? 'text-rose-600 dark:text-rose-400' : undefined}
               />
               <Pill
                 label="Avg Filing Lag"
+                tip="pol_filing_lag"
+                symbol={data.symbol}
+                onAsk={onAskMetric}
                 value={politicians.avg_reporting_gap_days !== null ? `${politicians.avg_reporting_gap_days.toFixed(0)}d` : '—'}
                 sub={politicians.late_filings_12m > 0 ? `${politicians.late_filings_12m} late (>45d)` : 'On-time'}
                 tone={politicians.late_filings_12m > 0 ? 'text-amber-600 dark:text-amber-400' : undefined}
@@ -652,6 +664,7 @@ export const EarningsBacklogSection: React.FC<Props> = ({ data, dark, onAskMetri
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--ink-muted)] inline-flex items-center gap-1">
                   <MessageSquare className="w-3.5 h-3.5 text-orange-500" /> Reddit Ticker Buzz (ApeWisdom)
+                  <InfoTip id="reddit_buzz" symbol={data.symbol} onAsk={onAskMetric} />
                 </span>
                 {politicians.reddit_buzz.in_top_300 && (
                   <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-orange-500/15 text-orange-700 dark:text-orange-300 font-mono-num">
@@ -802,9 +815,9 @@ export const EarningsBacklogSection: React.FC<Props> = ({ data, dark, onAskMetri
   );
 };
 
-const Pill: React.FC<{ label: string; value: string; sub?: string; tone?: string }> = ({ label, value, sub, tone }) => (
+const Pill: React.FC<{ label: string; value: string; sub?: string; tone?: string; tip?: string; symbol?: string; onAsk?: (id: string) => void }> = ({ label, value, sub, tone, tip, symbol, onAsk }) => (
   <div className="subtle-surface px-3 py-2">
-    <div className="text-[10px] uppercase tracking-wider text-[var(--ink-muted)] font-sans">{label}</div>
+    <div className="text-[10px] uppercase tracking-wider text-[var(--ink-muted)] font-sans inline-flex items-center">{label}{tip && <InfoTip id={tip} symbol={symbol} onAsk={onAsk} />}</div>
     <div className={`font-mono-num text-sm font-semibold mt-0.5 ${tone || 'text-[var(--ink-primary)]'}`}>{value}</div>
     {sub && <div className="font-mono-num text-[10px] text-[var(--ink-muted)]">{sub}</div>}
   </div>

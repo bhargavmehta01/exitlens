@@ -1,6 +1,6 @@
-# AGENTS.md — ExitLens Contributor & Agent Guide
+# AGENTS.md — Fulcrum Contributor & Agent Guide
 
-Guide for AI coding agents and collaborators working on **ExitLens**, a full-stack stock research, macro sensitivity, sell-timing, point-in-time backtesting, and private multi-user portfolio analytics platform.
+Guide for AI coding agents and collaborators working on **Fulcrum** (formerly ExitLens), a full-stack stock research, macro sensitivity, sell-timing, point-in-time backtesting, and private multi-user portfolio analytics platform.
 
 ## 1. Architecture Overview
 
@@ -144,4 +144,4 @@ Verify `GET /api/health` returns `{"status":"ok",...}` and `HEAD /` returns `200
 5. For auth/portfolio changes, confirm anonymous requests get `401` and cross-user isolation holds.
 6. Keep commits clean of `/data/`, `.env`, secrets, and personal finance data.
 
-> **Disclaimer**: ExitLens is for research and educational analysis only and does not provide personalized financial, tax, or investment advice.
+> **Disclaimer**: Fulcrum is for research and educational analysis only and does not provide personalized financial, tax, or investment advice.

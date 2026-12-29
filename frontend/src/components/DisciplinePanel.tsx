@@ -57,6 +57,7 @@ export const DisciplinePanel: React.FC<Props> = ({ data, config, onChange, schwa
             <Target className="w-4 h-4 text-[var(--accent-gold)]" />
             <h3 className="font-serif-display text-2xl text-[var(--ink-primary)]">
               My Exit Discipline &amp; Risk Appetite
+              <InfoTip id="discipline_panel" symbol={data.symbol} onAsk={onAskMetric} />
             </h3>
           </div>
           <p className="text-xs text-[var(--ink-muted)]">

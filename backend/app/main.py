@@ -75,7 +75,7 @@ async def lifespan(app: FastAPI):
     yield
 
 
-app = FastAPI(title="ExitLens API", version="3.0.0", lifespan=lifespan)
+app = FastAPI(title="Fulcrum API", version="3.0.0", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,

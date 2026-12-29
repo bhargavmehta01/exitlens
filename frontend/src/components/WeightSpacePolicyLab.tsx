@@ -193,7 +193,7 @@ export const WeightSpacePolicyLab: React.FC<Props> = ({ data }) => {
       try {
         const updated = await saveWspPatch(merged);
         setStatus(updated);
-        setNotice(`Imported & saved "${merged.name}" as the live ExitLens FinBERT patch.`);
+        setNotice(`Imported & saved "${merged.name}" as the live Fulcrum FinBERT patch.`);
       } catch {
         setNotice(`Loaded "${merged.name}" into sliders for live preview (sign in to save as server default).`);
       }
@@ -295,8 +295,9 @@ export const WeightSpacePolicyLab: React.FC<Props> = ({ data }) => {
       {/* Real PyTorch Controls */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <div className="subtle-surface p-4 space-y-3">
-          <div className="text-[11px] uppercase tracking-wider font-semibold text-[var(--ink-primary)]">
+          <div className="text-[11px] uppercase tracking-wider font-semibold text-[var(--ink-primary)] inline-flex items-center">
             1. Task-Vector Arithmetic (τ = W_finbert − W_bert-base)
+            <InfoTip id="wsp_task_vector" symbol={data.symbol} />
           </div>
           {[
             { key: 'alpha_early' as const, label: 'Layers 0–3 (Lexical / Syntax)' },
@@ -325,8 +326,9 @@ export const WeightSpacePolicyLab: React.FC<Props> = ({ data }) => {
         </div>
 
         <div className="subtle-surface p-4 space-y-3">
-          <div className="text-[11px] uppercase tracking-wider font-semibold text-[var(--ink-primary)]">
+          <div className="text-[11px] uppercase tracking-wider font-semibold text-[var(--ink-primary)] inline-flex items-center">
             2. Layer-11 Attention Heads &amp; Classifier Hyperplane
+            <InfoTip id="wsp_heads_svd" symbol={data.symbol} />
           </div>
           <div className="grid grid-cols-6 gap-1.5">
             {recipe.head_scales_l11.map((val, idx) => {
@@ -430,21 +432,27 @@ export const WeightSpacePolicyLab: React.FC<Props> = ({ data }) => {
         <div className="space-y-4 pt-2 border-t border-[var(--border-subtle)]">
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
             <div className="subtle-surface p-3">
-              <div className="text-[10px] uppercase tracking-wider text-[var(--ink-muted)]">Params Modified</div>
+              <div className="text-[10px] uppercase tracking-wider text-[var(--ink-muted)] inline-flex items-center">
+                Params Modified <InfoTip id="wsp_params_frob" symbol={data.symbol} />
+              </div>
               <div className="font-mono text-base font-bold text-[var(--ink-primary)] mt-0.5">
                 {fmtParams(result.diagnostics.params_modified)}
               </div>
               <div className="text-[10px] text-[var(--ink-muted)]">of {fmtParams(result.diagnostics.params_total)}</div>
             </div>
             <div className="subtle-surface p-3">
-              <div className="text-[10px] uppercase tracking-wider text-[var(--ink-muted)]">Frobenius ‖ΔW‖_F</div>
+              <div className="text-[10px] uppercase tracking-wider text-[var(--ink-muted)] inline-flex items-center">
+                Frobenius ‖ΔW‖_F <InfoTip id="wsp_params_frob" symbol={data.symbol} />
+              </div>
               <div className="font-mono text-base font-bold text-[var(--ink-primary)] mt-0.5">
                 {result.diagnostics.total_frobenius_delta.toFixed(2)}
               </div>
               <div className="text-[10px] text-[var(--ink-muted)]">{result.flips_count} verdict flip{result.flips_count === 1 ? '' : 's'}</div>
             </div>
             <div className="subtle-surface p-3">
-              <div className="text-[10px] uppercase tracking-wider text-[var(--ink-muted)]">Classifier SVD (σ₁, σ₂, σ₃)</div>
+              <div className="text-[10px] uppercase tracking-wider text-[var(--ink-muted)] inline-flex items-center">
+                Classifier SVD (σ₁, σ₂, σ₃) <InfoTip id="wsp_svd" symbol={data.symbol} />
+              </div>
               <div className="font-mono text-[11px] font-semibold text-[var(--ink-primary)] mt-1">
                 {result.diagnostics.classifier_singular_values_after.map((v) => v.toFixed(2)).join(' · ')}
               </div>
@@ -463,8 +471,9 @@ export const WeightSpacePolicyLab: React.FC<Props> = ({ data }) => {
 
           {/* 12-Layer Weight Shift Mini Bars */}
           <div className="subtle-surface p-3.5">
-            <div className="text-[10px] uppercase tracking-wider text-[var(--ink-muted)] mb-2">
+            <div className="text-[10px] uppercase tracking-wider text-[var(--ink-muted)] mb-2 inline-flex items-center">
               Per-Layer Real Weight Shift (‖ΔW_ℓ‖_F across Encoder Layers L0–L11)
+              <InfoTip id="wsp_layer_shift" symbol={data.symbol} />
             </div>
             <div className="grid grid-cols-12 gap-1.5 items-end h-16">
               {result.diagnostics.layer_l2_deltas.map((val, idx) => {

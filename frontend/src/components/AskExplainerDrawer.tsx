@@ -208,7 +208,7 @@ export const AskExplainerDrawer: React.FC<Props> = ({ open, initialMetricId, dat
       <div className="w-full max-w-md h-full bg-[var(--bg-card)] border-l border-[var(--border-subtle)] shadow-2xl flex flex-col">
         <div className="px-5 py-4 border-b border-[var(--border-subtle)] flex items-center justify-between">
           <div>
-            <div className="font-serif-display text-2xl text-[var(--ink-primary)]">Ask &amp; Understand ExitLens</div>
+            <div className="font-serif-display text-2xl text-[var(--ink-primary)]">Ask &amp; Understand Fulcrum</div>
             <div className="text-[11px] text-[var(--ink-muted)]">Plain-English guide using {data?.symbol || 'live'} numbers</div>
           </div>
           <button onClick={onClose} className="p-1.5 rounded-lg hover:bg-[var(--bg-subtle)] text-[var(--ink-muted)] cursor-pointer">

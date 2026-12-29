@@ -396,23 +396,113 @@ def get_user_symbol_position(user_id: int, symbol: str) -> dict[str, Any]:
     }
 
 
+def _resolve_holding_sector(sym: str, res: dict[str, Any] | None) -> str:
+    """Resolve accurate sector/asset-class labels for equities, ETFs, and commodity trusts."""
+    s = sym.upper().strip()
+    co = (res.get("company") or {}) if res else {}
+    sec = (co.get("sector") or "").strip()
+    if sec:
+        return sec
+
+    # Curated physical metals, miners, nuclear, grid, energy & broad ETFs
+    exact_map: dict[str, str] = {
+        "PHYS": "Precious Metals (Physical)",
+        "PSLV": "Precious Metals (Physical)",
+        "GLD": "Precious Metals (Physical)",
+        "IAU": "Precious Metals (Physical)",
+        "SLV": "Precious Metals (Physical)",
+        "SGOL": "Precious Metals (Physical)",
+        "SIVR": "Precious Metals (Physical)",
+        "RING": "Metals & Mining ETF",
+        "SLVR": "Metals & Mining ETF",
+        "GDX": "Metals & Mining ETF",
+        "GDXJ": "Metals & Mining ETF",
+        "SIL": "Metals & Mining ETF",
+        "SILJ": "Metals & Mining ETF",
+        "COPX": "Metals & Mining ETF",
+        "PICK": "Metals & Mining ETF",
+        "NLR": "Nuclear & Uranium ETF",
+        "URA": "Nuclear & Uranium ETF",
+        "URNM": "Nuclear & Uranium ETF",
+        "URNJ": "Nuclear & Uranium ETF",
+        "GRID": "Infrastructure & Grid ETF",
+        "IFRA": "Infrastructure & Grid ETF",
+        "PAVE": "Infrastructure & Grid ETF",
+        "IGF": "Infrastructure & Grid ETF",
+        "UNG": "Energy & Commodities ETF",
+        "USO": "Energy & Commodities ETF",
+        "XLE": "Energy & Commodities ETF",
+        "OIH": "Energy & Commodities ETF",
+        "XOP": "Energy & Commodities ETF",
+        "SPY": "Broad Market ETF",
+        "VOO": "Broad Market ETF",
+        "IVV": "Broad Market ETF",
+        "VTI": "Broad Market ETF",
+        "QQQ": "Broad Market ETF",
+        "IWM": "Broad Market ETF",
+        "DIA": "Broad Market ETF",
+        "TLT": "Fixed Income ETF",
+        "IEF": "Fixed Income ETF",
+        "SHY": "Fixed Income ETF",
+        "BND": "Fixed Income ETF",
+        "AGG": "Fixed Income ETF",
+        "HYG": "Fixed Income ETF",
+        "LQD": "Fixed Income ETF",
+        "SGOV": "Fixed Income ETF",
+    }
+    if s in exact_map:
+        return exact_map[s]
+
+    cat = (co.get("category") or "").strip()
+    ind = (co.get("industry") or "").strip()
+    blob = f"{co.get('name') or ''} {co.get('short_name') or ''} {cat} {ind}".lower()
+
+    if any(k in blob for k in ("gold", "silver", "precious metal", "bullion", "platinum", "palladium")):
+        return "Precious Metals ETF"
+    if any(k in blob for k in ("uranium", "nuclear")):
+        return "Nuclear & Uranium ETF"
+    if any(k in blob for k in ("smart grid", "grid", "infrastructure")):
+        return "Infrastructure & Grid ETF"
+    if any(k in blob for k in ("natural gas", "crude oil", "oil", "energy", "commodit")):
+        return "Energy & Commodities ETF"
+    if any(k in blob for k in ("mining", "miners", "metals")):
+        return "Metals & Mining ETF"
+    if any(k in blob for k in ("real estate", "reit")):
+        return "Real Estate"
+    if any(k in blob for k in ("semiconductor", "cybersecurity", "software", "tech", "artificial intelligence")):
+        return "Technology ETF"
+    if any(k in blob for k in ("bond", "treasury", "fixed income", "high yield")):
+        return "Fixed Income ETF"
+
+    if cat:
+        return f"ETF · {cat}"
+    if ind:
+        return ind
+    return "Other"
+
+
 def _optimize_portfolio(symbols: list[str], weights_cur: np.ndarray) -> dict[str, Any]:
     """PyPortfolioOpt-style correlation matrix, portfolio volatility/Sharpe & SLSQP max-Sharpe weights."""
     if len(symbols) < 2:
         return {"available": False}
     try:
-        top_syms = symbols[:15]
+        top_syms = symbols[:60]
         data = yf.download(top_syms, period="1y", interval="1d", auto_adjust=True, progress=False)
         if data is None or data.empty:
             return {"available": False}
         closes = data["Close"] if isinstance(data.columns, pd.MultiIndex) else data[["Close"]]
         if not isinstance(data.columns, pd.MultiIndex) and len(top_syms) == 1:
             closes.columns = top_syms
-        rets = closes.pct_change().dropna(how="all").fillna(0.0)
-        valid_cols = [s for s in top_syms if s in rets.columns and rets[s].std() > 0]
-        if len(valid_cols) < 2 or len(rets) < 40:
+        raw_rets = closes.pct_change()
+        valid_cols = [
+            s for s in top_syms
+            if s in raw_rets.columns and int(raw_rets[s].notna().sum()) >= 10 and float(raw_rets[s].std() or 0.0) > 0
+        ]
+        if len(valid_cols) < 2:
             return {"available": False}
-        rets = rets[valid_cols]
+        rets = raw_rets[valid_cols].dropna(how="all").fillna(0.0)
+        if len(rets) < 20:
+            return {"available": False}
 
         w = np.array([weights_cur[symbols.index(s)] for s in valid_cols], dtype=float)
         w = w / max(w.sum(), 1e-9)
@@ -474,6 +564,9 @@ def _optimize_portfolio(symbols: list[str], weights_cur: np.ndarray) -> dict[str
             "optimal_vol_pct": round(opt_vol * 100.0, 1),
             "optimal_sharpe": round(opt_sharpe, 2),
             "high_correlation_pairs": high_corr[:6],
+            "included_count": len(valid_cols),
+            "total_holdings": len(symbols),
+            "excluded_symbols": [s for s in top_syms if s not in valid_cols],
             "allocation": sorted(allocation, key=lambda x: x["current_pct"], reverse=True),
         }
     except Exception:
@@ -590,7 +683,7 @@ def get_portfolio_dashboard(user_id: int, analyze_fn: Any) -> dict[str, Any]:
         pl = (mv - cost_tot) if avg_cost is not None else None
         pl_pct = ((mv / cost_tot - 1.0) * 100.0) if (avg_cost is not None and cost_tot > 0) else None
 
-        sector = (res["company"].get("sector") if res else None) or "Other"
+        sector = _resolve_holding_sector(sym, res)
         sector_totals[sector] = sector_totals.get(sector, 0.0) + mv
         equity_val += mv
         total_cost += cost_tot

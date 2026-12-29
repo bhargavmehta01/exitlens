@@ -556,6 +556,7 @@ def fetch_stock_market_data(symbol: str) -> dict[str, Any]:
                 "industry": info.get("industry"),
                 "industry_key": info.get("industryKey"),
                 "quote_type": info.get("quoteType"),
+                "category": info.get("category"),
                 "country": info.get("country"),
                 "website": info.get("website"),
                 "exchange": info.get("exchange"),

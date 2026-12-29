@@ -223,10 +223,10 @@ export const MacroImpactSection: React.FC<Props> = ({ data, dark, onAskMetric })
 
       {/* Live Macro Backdrop strip */}
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
-        <MacroTile label="Fed Funds (EFFR)" value={snap.effr !== null ? `${snap.effr.toFixed(2)}%` : '—'} sub={snap.rate_regime} />
-        <MacroTile label="10Y Treasury" value={snap.us10y !== null ? `${snap.us10y.toFixed(2)}%` : '—'} sub={snap.us10y_3m_chg !== null ? `3M: ${snap.us10y_3m_chg > 0 ? '+' : ''}${snap.us10y_3m_chg.toFixed(2)}pp` : undefined} />
-        <MacroTile label="Headline CPI YoY" value={snap.cpi_yoy !== null ? `${snap.cpi_yoy.toFixed(2)}%` : '—'} sub={snap.cpi_regime} />
-        <MacroTile label="Core CPI YoY" value={snap.core_cpi_yoy !== null ? `${snap.core_cpi_yoy.toFixed(2)}%` : '—'} />
+        <MacroTile label="Fed Funds (EFFR)" tip="macro_effr" symbol={data.symbol} value={snap.effr !== null ? `${snap.effr.toFixed(2)}%` : '—'} sub={snap.rate_regime} />
+        <MacroTile label="10Y Treasury" tip="macro_us10y" symbol={data.symbol} value={snap.us10y !== null ? `${snap.us10y.toFixed(2)}%` : '—'} sub={snap.us10y_3m_chg !== null ? `3M: ${snap.us10y_3m_chg > 0 ? '+' : ''}${snap.us10y_3m_chg.toFixed(2)}pp` : undefined} />
+        <MacroTile label="Headline CPI YoY" tip="macro_cpi_yoy" symbol={data.symbol} value={snap.cpi_yoy !== null ? `${snap.cpi_yoy.toFixed(2)}%` : '—'} sub={snap.cpi_regime} />
+        <MacroTile label="Core CPI YoY" tip="macro_core_cpi" symbol={data.symbol} value={snap.core_cpi_yoy !== null ? `${snap.core_cpi_yoy.toFixed(2)}%` : '—'} />
         <MacroTile label="VIX Volatility" tip="vix_vol" symbol={data.symbol} value={snap.vix !== null ? snap.vix.toFixed(1) : '—'} sub={snap.vix_regime} />
         <MacroTile label="10Y–3M Curve" tip="yield_curve" symbol={data.symbol} value={snap.yield_curve_10y_3m !== null ? `${snap.yield_curve_10y_3m > 0 ? '+' : ''}${snap.yield_curve_10y_3m.toFixed(2)}%` : '—'} sub={snap.yield_curve_10y_3m !== null && snap.yield_curve_10y_3m < 0 ? 'Inverted' : 'Positive slope'} />
       </div>
@@ -361,7 +361,10 @@ export const MacroImpactSection: React.FC<Props> = ({ data, dark, onAskMetric })
           <div className="card-surface p-5 sm:p-6 flex-1">
             <div className="flex items-center gap-2 mb-3">
               <Sparkles className="w-4 h-4 text-[var(--accent-gold)]" />
-              <h3 className="font-serif-display text-2xl text-[var(--ink-primary)]">Derived Macro Patterns</h3>
+              <h3 className="font-serif-display text-2xl text-[var(--ink-primary)]">
+                Derived Macro Patterns
+                <InfoTip id="derived_macro_patterns" symbol={data.symbol} />
+              </h3>
             </div>
             <ul className="space-y-2.5 text-xs leading-relaxed text-[var(--ink-muted)]">
               {(ma.derived_patterns || []).map((pat, i) => (
@@ -428,21 +431,29 @@ export const MacroImpactSection: React.FC<Props> = ({ data, dark, onAskMetric })
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
             <MacroTile
               label="US Net Liquidity"
+              tip="liq_net_liquidity"
+              symbol={data.symbol}
               value={liq.snapshot.net_liq_t != null ? `$${liq.snapshot.net_liq_t.toFixed(2)}T` : '—'}
               sub={liq.snapshot.chg_13w_b != null ? `13W: ${liq.snapshot.chg_13w_b > 0 ? '+' : ''}$${liq.snapshot.chg_13w_b.toFixed(0)}B` : undefined}
             />
             <MacroTile
               label="Fed SOMA Assets"
+              tip="liq_fed_soma"
+              symbol={data.symbol}
               value={liq.snapshot.soma_t != null ? `$${liq.snapshot.soma_t.toFixed(2)}T` : '—'}
               sub="NYFed weekly"
             />
             <MacroTile
               label="Treasury TGA"
+              tip="liq_treasury_tga"
+              symbol={data.symbol}
               value={liq.snapshot.tga_b != null ? `$${liq.snapshot.tga_b.toFixed(0)}B` : '—'}
               sub="Cash drain (-)"
             />
             <MacroTile
               label="NYFed ON RRP"
+              tip="liq_on_rrp"
+              symbol={data.symbol}
               value={liq.snapshot.rrp_b != null ? `$${liq.snapshot.rrp_b.toFixed(1)}B` : '—'}
               sub="Reverse Repo (-)"
             />
@@ -460,6 +471,8 @@ export const MacroImpactSection: React.FC<Props> = ({ data, dark, onAskMetric })
             </div>
             <MacroTile
               label="SOFR−EFFR / DXY"
+              tip="liq_sofr_dxy"
+              symbol={data.symbol}
               value={liq.snapshot.sofr_effr_spread_bps != null ? `${liq.snapshot.sofr_effr_spread_bps > 0 ? '+' : ''}${liq.snapshot.sofr_effr_spread_bps.toFixed(0)} bps` : '—'}
               sub={`DXY: ${liq.snapshot.dxy ?? '—'} (${liq.snapshot.dxy_3m_pct != null ? fmtPct(liq.snapshot.dxy_3m_pct) : '—'})`}
             />

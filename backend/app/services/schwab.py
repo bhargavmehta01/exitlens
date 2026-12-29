@@ -124,14 +124,29 @@ def exchange_code_and_store(user_id: int, code: str, label: str, owner_label: st
 
     with _schwab_lock:
         with get_conn() as conn:
-            cur = conn.execute(
-                """
-                INSERT INTO schwab_connections (user_id, label, owner_label, encrypted_tokens, refresh_expires_at, status)
-                VALUES (?, ?, ?, ?, ?, 'active')
-                """,
-                (user_id, label, owner_label, enc, ref_exp),
-            )
-            conn_id = int(cur.lastrowid)
+            existing = conn.execute(
+                "SELECT id FROM schwab_connections WHERE user_id = ? AND LOWER(label) = LOWER(?)",
+                (user_id, label.strip()),
+            ).fetchone()
+            if existing:
+                conn_id = int(existing["id"])
+                conn.execute(
+                    """
+                    UPDATE schwab_connections
+                    SET label = ?, owner_label = ?, encrypted_tokens = ?, refresh_expires_at = ?, status = 'active'
+                    WHERE id = ? AND user_id = ?
+                    """,
+                    (label.strip(), owner_label, enc, ref_exp, conn_id, user_id),
+                )
+            else:
+                cur = conn.execute(
+                    """
+                    INSERT INTO schwab_connections (user_id, label, owner_label, encrypted_tokens, refresh_expires_at, status)
+                    VALUES (?, ?, ?, ?, ?, 'active')
+                    """,
+                    (user_id, label.strip(), owner_label, enc, ref_exp),
+                )
+                conn_id = int(cur.lastrowid)
             conn.commit()
     return conn_id
 

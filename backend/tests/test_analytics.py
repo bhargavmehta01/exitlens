@@ -18,7 +18,7 @@ from app.services.auth import decrypt_secret, encrypt_secret, init_auth_db
 from app.services.liquidity import get_liquidity_bundle
 from app.services.market_data import fetch_peer_pulse, fetch_trending_tickers, search_tickers
 from app.services.politicians import fetch_politician_trades, fetch_recent_congress_trades
-from app.services.portfolio import init_portfolio_db
+from app.services.portfolio import _resolve_holding_sector, init_portfolio_db
 from app.services.schwab import init_schwab_db
 from app.services.top_buys import get_top_buys
 
@@ -345,3 +345,13 @@ Wife Individual ...9012
             else:
                 os.environ["EXITLENS_DATA_DIR"] = old_dir
             auth_mod._fernet_singleton = None
+
+
+def test_resolve_holding_sector_etfs_not_other():
+    assert _resolve_holding_sector("PHYS", {"company": {"sector": None, "short_name": "Sprott Physical Gold Trust"}}) == "Precious Metals (Physical)"
+    assert _resolve_holding_sector("PSLV", {"company": {"sector": None}}) == "Precious Metals (Physical)"
+    assert _resolve_holding_sector("NLR", {"company": {"sector": None}}) == "Nuclear & Uranium ETF"
+    assert _resolve_holding_sector("GRID", {"company": {"sector": None}}) == "Infrastructure & Grid ETF"
+    assert _resolve_holding_sector("RING", {"company": {"sector": None}}) == "Metals & Mining ETF"
+    assert _resolve_holding_sector("UNG", {"company": {"sector": None}}) == "Energy & Commodities ETF"
+    assert _resolve_holding_sector("MSFT", {"company": {"sector": "Technology"}}) == "Technology"

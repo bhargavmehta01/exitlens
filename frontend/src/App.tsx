@@ -432,7 +432,7 @@ export function App() {
       <footer className="border-t border-[var(--border-subtle)] mt-10 py-6 px-4 sm:px-6">
         <div className="max-w-7xl mx-auto flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 text-xs text-[var(--ink-muted)]">
           <div>
-            <strong className="text-[var(--ink-primary)]">ExitLens v3</strong> · SEC EDGAR (XBRL, 10-Q/K Diff, Form 4), NYFed, BLS, Yahoo Finance &amp; Optional Private Schwab Sync.
+            <strong className="text-[var(--ink-primary)]">Fulcrum v3</strong> · SEC EDGAR (XBRL, 10-Q/K Diff, Form 4), NYFed, BLS, Yahoo Finance &amp; Optional Private Schwab Sync.
           </div>
           <div className="max-w-xl sm:text-right">
             {data?.disclaimer || 'Educational and analytical research only. Not personalized financial, tax, or investment advice.'}

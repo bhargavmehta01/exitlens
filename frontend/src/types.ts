@@ -224,6 +224,9 @@ export interface PortfolioDashboard {
     optimal_vol_pct?: number;
     optimal_sharpe?: number;
     high_correlation_pairs?: { a: string; b: string; corr: number }[];
+    included_count?: number;
+    total_holdings?: number;
+    excluded_symbols?: string[];
     allocation?: { symbol: string; current_pct: number; optimal_pct: number; delta_pct: number }[];
   };
   liquidity_regime?: {

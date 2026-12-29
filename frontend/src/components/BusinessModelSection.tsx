@@ -279,6 +279,7 @@ export const BusinessModelSection: React.FC<Props> = ({ data, dark, onAskMetric 
                 <Scale className="w-4 h-4 text-[var(--accent-gold)]" />
                 <h3 className="font-serif-display text-2xl sm:text-3xl text-[var(--ink-primary)]">
                   Balance Sheet, Solvency &amp; Forensic Accounting
+                  <InfoTip id="accounting_health" symbol={data.symbol} onAsk={onAskMetric} />
                 </h3>
               </div>
               <p className="text-xs text-[var(--ink-muted)] mt-0.5">
@@ -321,39 +322,39 @@ export const BusinessModelSection: React.FC<Props> = ({ data, dark, onAskMetric 
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
             <div className="subtle-surface p-3.5 space-y-2">
               <div className="text-[10px] uppercase tracking-wider font-semibold text-[var(--ink-muted)]">Liquidity &amp; Solvency</div>
-              <AccRow label="Current Ratio" value={acc.liquidity?.current_ratio != null ? `${acc.liquidity.current_ratio.toFixed(2)}x` : '—'} />
-              <AccRow label="Quick Ratio" value={acc.liquidity?.quick_ratio != null ? `${acc.liquidity.quick_ratio.toFixed(2)}x` : '—'} />
-              <AccRow label="Interest Coverage" value={acc.liquidity?.interest_coverage_x != null ? `${acc.liquidity.interest_coverage_x.toFixed(1)}x` : '—'} />
-              <AccRow label="Goodwill &amp; Intang." value={acc.liquidity?.goodwill_intangibles_pct_assets != null ? `${acc.liquidity.goodwill_intangibles_pct_assets.toFixed(1)}% assets` : '—'} />
+              <AccRow label="Current Ratio" tip="acc_current_ratio" symbol={data.symbol} onAsk={onAskMetric} value={acc.liquidity?.current_ratio != null ? `${acc.liquidity.current_ratio.toFixed(2)}x` : '—'} />
+              <AccRow label="Quick Ratio" tip="acc_quick_ratio" symbol={data.symbol} onAsk={onAskMetric} value={acc.liquidity?.quick_ratio != null ? `${acc.liquidity.quick_ratio.toFixed(2)}x` : '—'} />
+              <AccRow label="Interest Coverage" tip="acc_interest_coverage" symbol={data.symbol} onAsk={onAskMetric} value={acc.liquidity?.interest_coverage_x != null ? `${acc.liquidity.interest_coverage_x.toFixed(1)}x` : '—'} />
+              <AccRow label="Goodwill &amp; Intang." tip="acc_goodwill" symbol={data.symbol} onAsk={onAskMetric} value={acc.liquidity?.goodwill_intangibles_pct_assets != null ? `${acc.liquidity.goodwill_intangibles_pct_assets.toFixed(1)}% assets` : '—'} />
               {acc.liquidity?.cash_runway_quarters != null && (
-                <AccRow label="Cash Runway" value={`${acc.liquidity.cash_runway_quarters.toFixed(1)} qtrs`} tone="text-amber-600 dark:text-amber-400" />
+                <AccRow label="Cash Runway" tip="acc_cash_runway" symbol={data.symbol} onAsk={onAskMetric} value={`${acc.liquidity.cash_runway_quarters.toFixed(1)} qtrs`} tone="text-amber-600 dark:text-amber-400" />
               )}
             </div>
 
             <div className="subtle-surface p-3.5 space-y-2">
               <div className="text-[10px] uppercase tracking-wider font-semibold text-[var(--ink-muted)]">Leverage Structure</div>
-              <AccRow label="Debt / Equity" value={acc.leverage?.debt_to_equity != null ? `${acc.leverage.debt_to_equity.toFixed(2)}x` : '—'} />
-              <AccRow label="Net Debt / EBITDA" value={acc.leverage?.net_debt_to_ebitda != null ? `${acc.leverage.net_debt_to_ebitda.toFixed(2)}x` : '—'} />
-              <AccRow label="Debt / Total Assets" value={acc.leverage?.debt_to_assets_pct != null ? `${acc.leverage.debt_to_assets_pct.toFixed(1)}%` : '—'} />
-              <AccRow label="TTM EBITDA" value={acc.leverage?.ttm_ebitda != null ? fmtMoney(acc.leverage.ttm_ebitda) : '—'} />
+              <AccRow label="Debt / Equity" tip="acc_debt_equity" symbol={data.symbol} onAsk={onAskMetric} value={acc.leverage?.debt_to_equity != null ? `${acc.leverage.debt_to_equity.toFixed(2)}x` : '—'} />
+              <AccRow label="Net Debt / EBITDA" tip="acc_net_debt_ebitda" symbol={data.symbol} onAsk={onAskMetric} value={acc.leverage?.net_debt_to_ebitda != null ? `${acc.leverage.net_debt_to_ebitda.toFixed(2)}x` : '—'} />
+              <AccRow label="Debt / Total Assets" tip="acc_debt_assets" symbol={data.symbol} onAsk={onAskMetric} value={acc.leverage?.debt_to_assets_pct != null ? `${acc.leverage.debt_to_assets_pct.toFixed(1)}%` : '—'} />
+              <AccRow label="TTM EBITDA" tip="acc_ebitda" symbol={data.symbol} onAsk={onAskMetric} value={acc.leverage?.ttm_ebitda != null ? fmtMoney(acc.leverage.ttm_ebitda) : '—'} />
             </div>
 
             <div className="subtle-surface p-3.5 space-y-2">
               <div className="text-[10px] uppercase tracking-wider font-semibold text-[var(--ink-muted)] flex items-center">
                 Capital Efficiency <InfoTip id="roic" symbol={data.symbol} onAsk={onAskMetric} />
               </div>
-              <AccRow label="ROIC" value={fmtPct(acc.efficiency?.roic_pct ?? null)} tone={clsTone(acc.efficiency?.roic_pct ?? null)} />
-              <AccRow label="ROE" value={fmtPct(acc.efficiency?.roe_pct ?? null)} tone={clsTone(acc.efficiency?.roe_pct ?? null)} />
-              <AccRow label="ROA" value={fmtPct(acc.efficiency?.roa_pct ?? null)} tone={clsTone(acc.efficiency?.roa_pct ?? null)} />
-              <AccRow label="Asset Turnover" value={acc.efficiency?.asset_turnover_x != null ? `${acc.efficiency.asset_turnover_x.toFixed(2)}x` : '—'} />
+              <AccRow label="ROIC" tip="acc_roic" symbol={data.symbol} onAsk={onAskMetric} value={fmtPct(acc.efficiency?.roic_pct ?? null)} tone={clsTone(acc.efficiency?.roic_pct ?? null)} />
+              <AccRow label="ROE" tip="acc_roe" symbol={data.symbol} onAsk={onAskMetric} value={fmtPct(acc.efficiency?.roe_pct ?? null)} tone={clsTone(acc.efficiency?.roe_pct ?? null)} />
+              <AccRow label="ROA" tip="acc_roa" symbol={data.symbol} onAsk={onAskMetric} value={fmtPct(acc.efficiency?.roa_pct ?? null)} tone={clsTone(acc.efficiency?.roa_pct ?? null)} />
+              <AccRow label="Asset Turnover" tip="acc_asset_turnover" symbol={data.symbol} onAsk={onAskMetric} value={acc.efficiency?.asset_turnover_x != null ? `${acc.efficiency.asset_turnover_x.toFixed(2)}x` : '—'} />
             </div>
 
             <div className="subtle-surface p-3.5 space-y-2">
               <div className="text-[10px] uppercase tracking-wider font-semibold text-[var(--ink-muted)] flex items-center">
                 Earnings Quality <InfoTip id="sloan_accruals" symbol={data.symbol} onAsk={onAskMetric} />
               </div>
-              <AccRow label="Cash Conv. (OCF/NI)" value={acc.quality?.ocf_to_ni_x != null ? `${acc.quality.ocf_to_ni_x.toFixed(2)}x` : '—'} />
-              <AccRow label="Sloan Accruals" value={acc.quality?.sloan_accruals_pct != null ? `${acc.quality.sloan_accruals_pct > 0 ? '+' : ''}${acc.quality.sloan_accruals_pct.toFixed(1)}%` : '—'} tone={acc.quality?.sloan_accruals_pct != null && acc.quality.sloan_accruals_pct > 10 ? 'text-rose-600 dark:text-rose-400' : undefined} />
+              <AccRow label="Cash Conv. (OCF/NI)" tip="sloan_accruals" symbol={data.symbol} onAsk={onAskMetric} value={acc.quality?.ocf_to_ni_x != null ? `${acc.quality.ocf_to_ni_x.toFixed(2)}x` : '—'} />
+              <AccRow label="Sloan Accruals" tip="sloan_accruals" symbol={data.symbol} onAsk={onAskMetric} value={acc.quality?.sloan_accruals_pct != null ? `${acc.quality.sloan_accruals_pct > 0 ? '+' : ''}${acc.quality.sloan_accruals_pct.toFixed(1)}%` : '—'} tone={acc.quality?.sloan_accruals_pct != null && acc.quality.sloan_accruals_pct > 10 ? 'text-rose-600 dark:text-rose-400' : undefined} />
               <AccRow
                 label={<span className="inline-flex items-center">True FCF (ex-SBC)<InfoTip id="true_fcf_dilution" symbol={data.symbol} onAsk={onAskMetric} /></span>}
                 value={fmtPct(acc.quality?.true_fcf_margin_pct ?? null)}
@@ -361,6 +362,9 @@ export const BusinessModelSection: React.FC<Props> = ({ data, dark, onAskMetric 
               />
               <AccRow
                 label="YoY Share Δ"
+                tip="acc_dilution"
+                symbol={data.symbol}
+                onAsk={onAskMetric}
                 value={acc.quality?.share_dilution_yoy_pct != null ? `${acc.quality.share_dilution_yoy_pct > 0 ? '+' : ''}${acc.quality.share_dilution_yoy_pct.toFixed(2)}%` : '—'}
                 tone={acc.quality?.share_dilution_yoy_pct != null ? (acc.quality.share_dilution_yoy_pct <= -0.5 ? 'text-emerald-600 dark:text-emerald-400' : acc.quality.share_dilution_yoy_pct > 4 ? 'text-rose-600 dark:text-rose-400' : undefined) : undefined}
               />
@@ -469,6 +473,7 @@ export const BusinessModelSection: React.FC<Props> = ({ data, dark, onAskMetric 
               <FileText className="w-4 h-4 text-[var(--accent-gold)]" />
               <h3 className="font-serif-display text-2xl text-[var(--ink-primary)]">
                 Live SEC {ex.form} Verbatim Excerpts ({ex.filing_date})
+                <InfoTip id="sec_excerpts" symbol={data.symbol} onAsk={onAskMetric} />
               </h3>
             </div>
             {ex.url && (
@@ -626,9 +631,9 @@ const FlowRow: React.FC<{ label: string; val: number | null | undefined; positiv
   );
 };
 
-const AccRow: React.FC<{ label: React.ReactNode; value: string; tone?: string }> = ({ label, value, tone }) => (
+const AccRow: React.FC<{ label: React.ReactNode; value: string; tone?: string; tip?: string; symbol?: string; onAsk?: (id: string) => void }> = ({ label, value, tone, tip, symbol, onAsk }) => (
   <div className="flex items-center justify-between gap-2">
-    <span className="text-[var(--ink-muted)]">{label}</span>
+    <span className="text-[var(--ink-muted)] inline-flex items-center">{label}{tip && <InfoTip id={tip} symbol={symbol} onAsk={onAsk} />}</span>
     <span className={`font-mono-num font-semibold ${tone || 'text-[var(--ink-primary)]'}`}>{value}</span>
   </div>
 );

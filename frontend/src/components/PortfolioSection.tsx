@@ -199,8 +199,8 @@ export const PortfolioSection: React.FC<Props> = ({ dark, onSelectSymbol, onAskM
       backgroundColor: 'transparent',
       tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
       legend: { top: 0, textStyle: { color: textColor, fontSize: 11 } },
-      grid: { left: 48, right: 16, top: 34, bottom: 28 },
-      xAxis: { type: 'category', data: alloc.map((a) => a.symbol), axisLabel: { color: textColor, fontSize: 10 }, axisLine: { lineStyle: { color: gridColor } } },
+      grid: { left: 48, right: 16, top: 34, bottom: alloc.length > 10 ? 52 : 28 },
+      xAxis: { type: 'category', data: alloc.map((a) => a.symbol), axisLabel: { color: textColor, fontSize: 10, interval: 0, rotate: alloc.length > 10 ? 35 : 0 }, axisLine: { lineStyle: { color: gridColor } } },
       yAxis: { type: 'value', axisLabel: { color: textColor, fontSize: 10, formatter: '{value}%' }, splitLine: { lineStyle: { color: gridColor } } },
       series: [
         { name: 'Current %', type: 'bar', data: alloc.map((a) => a.current_pct), itemStyle: { color: dark ? '#475569' : '#1e293b', borderRadius: [4, 4, 0, 0] } },
@@ -210,7 +210,7 @@ export const PortfolioSection: React.FC<Props> = ({ dark, onSelectSymbol, onAskM
   }, [pf?.optimizer, dark, textColor, gridColor]);
 
   if (loading && !pf) {
-    return <div className="card-surface p-8 text-center text-xs text-[var(--ink-muted)] font-mono-num">Loading your private portfolio &amp; live ExitLens scores…</div>;
+    return <div className="card-surface p-8 text-center text-xs text-[var(--ink-muted)] font-mono-num">Loading your private portfolio &amp; live Fulcrum scores…</div>;
   }
 
   return (
@@ -236,7 +236,10 @@ export const PortfolioSection: React.FC<Props> = ({ dark, onSelectSymbol, onAskM
       {pf?.liquidity_regime && (
         <div className="card-surface px-4 py-3 flex items-center justify-between flex-wrap gap-3 text-xs border-l-4 border-l-sky-500">
           <div className="flex items-center gap-2.5 flex-wrap">
-            <span className="font-semibold text-[var(--ink-primary)]">US Net Liquidity Regime:</span>
+            <span className="font-semibold text-[var(--ink-primary)] inline-flex items-center">
+              US Net Liquidity Regime:
+              <InfoTip id="liq_net_liquidity" onAsk={onAskMetric} />
+            </span>
             <span className={`px-2.5 py-0.5 rounded-full font-mono-num font-bold border ${
               pf.liquidity_regime.score_100 >= 65
                 ? 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 border-emerald-500/30'
@@ -259,9 +262,9 @@ export const PortfolioSection: React.FC<Props> = ({ dark, onSelectSymbol, onAskM
       {/* Summary Cards */}
       {pf && (
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
-          <Stat label="Total Value" value={fmtMoney(pf.summary.total_value)} />
-          <Stat label="Unrealized P&L" value={fmtMoney(pf.summary.unrealized_pl)} sub={fmtPct(pf.summary.unrealized_pl_pct)} tone={clsTone(pf.summary.unrealized_pl)} />
-          <Stat label="Cash Reserve" value={fmtMoney(pf.summary.cash_value)} sub={`${pf.summary.cash_pct}% of total`} />
+          <Stat label="Total Value" tip="pf_total_value" onAsk={onAskMetric} value={fmtMoney(pf.summary.total_value)} />
+          <Stat label="Unrealized P&L" tip="pf_unrealized_pl" onAsk={onAskMetric} value={fmtMoney(pf.summary.unrealized_pl)} sub={fmtPct(pf.summary.unrealized_pl_pct)} tone={clsTone(pf.summary.unrealized_pl)} />
+          <Stat label="Cash Reserve" tip="pf_cash_reserve" onAsk={onAskMetric} value={fmtMoney(pf.summary.cash_value)} sub={`${pf.summary.cash_pct}% of total`} />
           <Stat label="Top-3 Concentration" tip="portfolio_concentration" onAsk={onAskMetric} value={`${pf.summary.top3_pct}%`} sub={`Top-1: ${pf.summary.top1_pct}%`} />
           <Stat label="Portfolio Vol / Sharpe" tip="portfolio_vol_sharpe" onAsk={onAskMetric} value={pf.optimizer.available ? `${pf.optimizer.portfolio_vol_pct}% / ${pf.optimizer.portfolio_sharpe}` : '—'} />
           <Stat label="Imminent Earnings" tip="imminent_earnings" onAsk={onAskMetric} value={`${pf.summary.imminent_earnings_count}`} sub="holdings ≤35d" />
@@ -334,18 +337,37 @@ export const PortfolioSection: React.FC<Props> = ({ dark, onSelectSymbol, onAskM
 
           {(schwab?.connections || []).length > 0 && (
             <div className="space-y-1.5 pt-2 border-t border-[var(--border-subtle)]">
-              {schwab!.connections.map((c) => (
-                <div key={c.id} className="flex items-center justify-between text-xs subtle-surface px-3 py-2">
-                  <div>
-                    <strong>{c.label}</strong> <span className="text-[var(--ink-muted)]">({c.owner_label})</span>
-                    <div className="text-[10px] font-mono-num text-[var(--ink-muted)]">{c.days_until_reauth}d left before re-auth</div>
+              {schwab!.connections.map((c) => {
+                const expiring = c.days_until_reauth <= 2;
+                return (
+                  <div key={c.id} className={`flex items-center justify-between text-xs subtle-surface px-3 py-2 ${expiring ? 'border border-amber-500/40' : ''}`}>
+                    <div>
+                      <strong>{c.label}</strong> <span className="text-[var(--ink-muted)]">({c.owner_label})</span>
+                      <div className={`text-[10px] font-mono-num ${expiring ? 'text-amber-600 dark:text-amber-400 font-semibold' : 'text-[var(--ink-muted)]'}`}>
+                        {c.days_until_reauth <= 0 ? 'Session expired — click Reconnect' : `${c.days_until_reauth}d left before 7-day re-auth`}
+                      </div>
+                    </div>
+                    <div className="flex gap-1.5">
+                      <button onClick={() => handleSchwabSync(c.id)} className="px-2 py-1 rounded bg-[var(--bg-card)] border border-[var(--border-subtle)] cursor-pointer text-[11px]">Sync</button>
+                      <button
+                        onClick={async () => {
+                          setMsg(null); setErr(null);
+                          try {
+                            const u = await startSchwabConnect(c.label, c.owner_label);
+                            window.location.href = u;
+                          } catch (e) {
+                            setErr(e instanceof Error ? e.message : 'Reconnect failed.');
+                          }
+                        }}
+                        className="px-2 py-1 rounded bg-emerald-600 text-white hover:bg-emerald-700 cursor-pointer text-[11px]"
+                      >
+                        Reconnect
+                      </button>
+                      <button onClick={async () => { await deleteSchwabConnection(c.id); reload(); }} className="p-1 text-rose-500 cursor-pointer"><Trash2 className="w-3.5 h-3.5" /></button>
+                    </div>
                   </div>
-                  <div className="flex gap-1.5">
-                    <button onClick={() => handleSchwabSync(c.id)} className="px-2 py-1 rounded bg-[var(--bg-card)] border border-[var(--border-subtle)] cursor-pointer text-[11px]">Sync</button>
-                    <button onClick={async () => { await deleteSchwabConnection(c.id); reload(); }} className="p-1 text-rose-500 cursor-pointer"><Trash2 className="w-3.5 h-3.5" /></button>
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>
@@ -373,7 +395,10 @@ export const PortfolioSection: React.FC<Props> = ({ dark, onSelectSymbol, onAskM
         <>
           <div className="card-surface p-5 sm:p-6 space-y-3">
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
-              <h3 className="font-serif-display text-2xl text-[var(--ink-primary)]">Combined Holdings × Live ExitLens Signals</h3>
+              <h3 className="font-serif-display text-2xl text-[var(--ink-primary)]">
+                Combined Holdings × Live Fulcrum Signals
+                <InfoTip id="pf_combined_holdings" onAsk={onAskMetric} />
+              </h3>
               <div className="flex items-center gap-2 text-[11px] font-mono-num text-[var(--ink-muted)]">
                 <span>Showing {filteredHoldings.length} of {pf!.holdings.length}</span>
                 {hasHoldingFilters && (
@@ -463,10 +488,17 @@ export const PortfolioSection: React.FC<Props> = ({ dark, onSelectSymbol, onAskM
                     filteredHoldings.map((h) => (
                       <tr key={h.symbol} className="hover:bg-[var(--bg-subtle)]/50">
                         <td className="py-2 font-sans">
-                          <button onClick={() => onSelectSymbol(h.symbol)} className="font-mono-num font-bold text-[var(--ink-primary)] hover:text-[var(--accent-gold)] cursor-pointer">
-                            {h.symbol} →
-                          </button>
-                          <div className="text-[10px] text-[var(--ink-muted)]">{h.accounts.join(', ')}</div>
+                          <div className="flex items-baseline flex-wrap gap-x-1.5">
+                            <button onClick={() => onSelectSymbol(h.symbol)} className="font-mono-num font-bold text-[var(--ink-primary)] hover:text-[var(--accent-gold)] cursor-pointer">
+                              {h.symbol} →
+                            </button>
+                            {h.name && h.name !== h.symbol && (
+                              <span className="text-[11px] font-medium text-[var(--ink-primary)] truncate max-w-[200px]" title={h.name}>
+                                {h.name}
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-[10px] text-[var(--ink-muted)]">{h.sector} · {h.accounts.join(', ')}</div>
                         </td>
                         <td className="py-2 px-2 text-right">{h.shares}</td>
                         <td className="py-2 px-2 text-right">{fmtPrice(h.avg_cost)}</td>
@@ -504,13 +536,13 @@ export const PortfolioSection: React.FC<Props> = ({ dark, onSelectSymbol, onAskM
                 </h3>
                 {pf!.optimizer.available && (
                   <span className="text-[11px] font-mono-num text-[var(--ink-muted)]">
-                    Sharpe: {pf!.optimizer.portfolio_sharpe} → <strong className="text-emerald-600 dark:text-emerald-400">{pf!.optimizer.optimal_sharpe}</strong> · Vol: {pf!.optimizer.portfolio_vol_pct}% → {pf!.optimizer.optimal_vol_pct}%
+                    Covering {pf!.optimizer.included_count ?? pf!.optimizer.allocation?.length ?? 0} holdings · Sharpe: {pf!.optimizer.portfolio_sharpe} → <strong className="text-emerald-600 dark:text-emerald-400">{pf!.optimizer.optimal_sharpe}</strong> · Vol: {pf!.optimizer.portfolio_vol_pct}% → {pf!.optimizer.optimal_vol_pct}%
                   </span>
                 )}
               </div>
               {pf!.optimizer.available ? (
                 <>
-                  <EChartBox option={optOption} height={220} />
+                  <EChartBox option={optOption} height={260} />
                   {(pf!.optimizer.high_correlation_pairs || []).length > 0 && (
                     <div className="text-[11px] subtle-surface p-3 text-[var(--ink-muted)]">
                       <strong className="text-amber-600 dark:text-amber-400">High-overlap pairs (r ≥ 0.72):</strong>{' '}

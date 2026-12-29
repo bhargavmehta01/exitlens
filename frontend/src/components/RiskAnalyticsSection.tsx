@@ -188,9 +188,9 @@ export const RiskAnalyticsSection: React.FC<Props> = ({ data, dark, onAskMetric 
         <Tile label="Sharpe (5Y)" tip="sharpe" symbol={data.symbol} onAsk={onAskMetric} value={rp.sharpe_5y !== null ? rp.sharpe_5y.toFixed(2) : '—'} sub={`Rf = ${rp.risk_free_rate_pct}%`} />
         <Tile label="Sortino (5Y)" tip="sortino" symbol={data.symbol} onAsk={onAskMetric} value={rp.sortino_5y !== null ? rp.sortino_5y.toFixed(2) : '—'} sub="Downside adjusted" />
         <Tile label="Calmar Ratio" tip="calmar" symbol={data.symbol} onAsk={onAskMetric} value={rp.calmar_5y !== null ? rp.calmar_5y.toFixed(2) : '—'} sub="Return / Max DD" />
-        <Tile label="5Y Max Drawdown" value={fmtPct(rp.max_dd_5y_pct, false)} sub={`Ann. Vol ${rp.ann_volatility_5y_pct ?? '—'}%`} />
+        <Tile label="5Y Max Drawdown" tip="max_drawdown" symbol={data.symbol} onAsk={onAskMetric} value={fmtPct(rp.max_dd_5y_pct, false)} sub={`Ann. Vol ${rp.ann_volatility_5y_pct ?? '—'}%`} />
         <Tile label="10% Stress (20D)" tip="stress_10pct" symbol={data.symbol} onAsk={onAskMetric} value={rp.stress_downside_20d_pct !== null ? `-${rp.stress_downside_20d_pct.toFixed(1)}%` : '—'} sub={`5D: -${rp.stress_downside_5d_pct ?? '—'}%`} />
-        <Tile label="10% Stress (60D)" value={rp.stress_downside_60d_pct !== null ? `-${rp.stress_downside_60d_pct.toFixed(1)}%` : '—'} sub="Worst decile" />
+        <Tile label="10% Stress (60D)" tip="stress_10pct" symbol={data.symbol} onAsk={onAskMetric} value={rp.stress_downside_60d_pct !== null ? `-${rp.stress_downside_60d_pct.toFixed(1)}%` : '—'} sub="Worst decile" />
       </div>
 
       {/* Monte Carlo 90-Day Probability Cone */}
@@ -359,7 +359,10 @@ export const RiskAnalyticsSection: React.FC<Props> = ({ data, dark, onAskMetric 
       <div className="card-surface p-5 sm:p-6">
         <div className="flex items-center gap-2 mb-1">
           <CalendarDays className="w-4 h-4 text-[var(--accent-gold)]" />
-          <h3 className="font-serif-display text-2xl text-[var(--ink-primary)]">5Y Monthly Seasonality</h3>
+          <h3 className="font-serif-display text-2xl text-[var(--ink-primary)]">
+            5Y Monthly Seasonality
+            <InfoTip id="seasonality_5y" symbol={data.symbol} onAsk={onAskMetric} />
+          </h3>
         </div>
         <p className="text-xs text-[var(--ink-muted)] mb-2">Average monthly return % (top labels show win rate %)</p>
         <EChartBox option={seasonOption} height={220} />

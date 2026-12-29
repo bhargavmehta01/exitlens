@@ -77,7 +77,7 @@ export const BacktestSection: React.FC<Props> = ({ data, dark }) => {
       },
       series: [
         {
-          name: 'ExitLens Disciplined (35% on SELL)',
+          name: 'Fulcrum Disciplined (35% on SELL)',
           type: 'line',
           data: curve.map((c) => c.strategy_idx),
           showSymbol: false,
@@ -160,7 +160,7 @@ export const BacktestSection: React.FC<Props> = ({ data, dark }) => {
             Point-in-Time Historical Accuracy Audit (Zero Look-Ahead Bias)
           </span>
           <h2 className="font-serif-display text-3xl text-[var(--ink-primary)] mt-0.5">
-            Would Following ExitLens Have Helped?
+            Would Following Fulcrum Have Helped?
             <InfoTip id="backtest_pit" symbol={data.symbol} />
           </h2>
         </div>
@@ -201,7 +201,10 @@ export const BacktestSection: React.FC<Props> = ({ data, dark }) => {
         </div>
 
         <div className="card-surface p-4 border-l-4 border-l-emerald-500">
-          <div className="text-[10px] uppercase tracking-wider text-[var(--ink-muted)] font-semibold">Buy-Zone Accuracy</div>
+          <div className="text-[10px] uppercase tracking-wider text-[var(--ink-muted)] font-semibold inline-flex items-center">
+            Buy-Zone Accuracy
+            <InfoTip id="backtest_buy_accuracy" symbol={data.symbol} />
+          </div>
           <div className="font-mono-num text-2xl font-bold text-[var(--ink-primary)] mt-1">
             {hData.buy_positive} / {hData.buy_signals} positive
           </div>
@@ -212,7 +215,10 @@ export const BacktestSection: React.FC<Props> = ({ data, dark }) => {
         </div>
 
         <div className="card-surface p-4">
-          <div className="text-[10px] uppercase tracking-wider text-[var(--ink-muted)] font-semibold">Disciplined vs Buy &amp; Hold</div>
+          <div className="text-[10px] uppercase tracking-wider text-[var(--ink-muted)] font-semibold inline-flex items-center">
+            Disciplined vs Buy &amp; Hold
+            <InfoTip id="backtest_vs_bh" symbol={data.symbol} />
+          </div>
           <div className="font-mono-num text-xl font-bold text-[var(--ink-primary)] mt-1">
             {fmtPct(hData.strategy_stats.total_ret_pct)} vs {fmtPct(hData.buy_and_hold_stats.total_ret_pct)}
           </div>
@@ -222,7 +228,10 @@ export const BacktestSection: React.FC<Props> = ({ data, dark }) => {
         </div>
 
         <div className="card-surface p-4">
-          <div className="text-[10px] uppercase tracking-wider text-[var(--ink-muted)] font-semibold">Calibration Verdict</div>
+          <div className="text-[10px] uppercase tracking-wider text-[var(--ink-muted)] font-semibold inline-flex items-center">
+            Calibration Verdict
+            <InfoTip id="backtest_calibration" symbol={data.symbol} />
+          </div>
           <div className="text-base font-semibold text-[var(--accent-gold)] mt-1">{hData.verdict}</div>
           <div className="text-[11px] text-[var(--ink-muted)] mt-0.5 font-mono-num">
             Sharpe: {hData.strategy_stats.sharpe ?? '—'} vs {hData.buy_and_hold_stats.sharpe ?? '—'} B&amp;H · {bt.pit_filings_count} SEC filings
@@ -267,6 +276,7 @@ export const BacktestSection: React.FC<Props> = ({ data, dark }) => {
             <History className="w-4 h-4 text-[var(--accent-gold)]" />
             <h3 className="font-serif-display text-2xl text-[var(--ink-primary)]">
               Inspectable Point-in-Time Decisions ({filteredDecisions.length} of {hData.decisions.length})
+              <InfoTip id="backtest_decisions_table" symbol={data.symbol} />
             </h3>
           </div>
           <TableSearchInput value={decQuery} onChange={setDecQuery} placeholder="Filter date (e.g. 2025)…" className="w-48" />

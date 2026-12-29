@@ -171,7 +171,7 @@ export const SearchHeader: React.FC<SearchHeaderProps> = ({
               </svg>
             </div>
             <div className="leading-tight">
-              <div className="font-serif-display text-2xl tracking-tight text-[var(--ink-primary)]">ExitLens</div>
+              <div className="font-serif-display text-2xl tracking-tight text-[var(--ink-primary)]">Fulcrum</div>
               <div className="text-[10px] uppercase tracking-[0.14em] text-[var(--ink-muted)] -mt-0.5">
                 v3 · Entry, Exit &amp; Backtest
               </div>
