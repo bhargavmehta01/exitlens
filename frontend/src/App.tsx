@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { AlertTriangle, BarChart3, Building2, Compass, HelpCircle, History, Layers, Lock, Sliders } from 'lucide-react';
+import { AlertTriangle, BarChart3, Building2, Compass, HelpCircle, History, Layers, Lock, Sliders, Star } from 'lucide-react';
 import {
   addUserWatchlist,
   analyzeStock,
@@ -26,10 +26,11 @@ import { RiskAnalyticsSection } from './components/RiskAnalyticsSection';
 import { SearchHeader } from './components/SearchHeader';
 import { SellReadinessHero } from './components/SellReadinessHero';
 import { WatchlistCompareModal } from './components/WatchlistCompareModal';
+import { WatchlistSection } from './components/WatchlistSection';
 import { WhatIfLabSection } from './components/WhatIfLabSection';
 import type { AnalysisResponse, AuthUser, DisciplineConfig, TopBuysResponse, TrendingResponse } from './types';
 
-type TabKey = 'overview' | 'business' | 'earnings' | 'macro' | 'whatif' | 'backtest' | 'portfolio';
+type TabKey = 'overview' | 'business' | 'earnings' | 'macro' | 'whatif' | 'backtest' | 'watchlist' | 'portfolio';
 
 const PUBLIC_TABS: { key: TabKey; label: string; icon: React.ReactNode }[] = [
   { key: 'overview', label: 'Overview & Signals', icon: <Compass className="w-3.5 h-3.5" /> },
@@ -57,7 +58,7 @@ export function App() {
   const [tab, setTab] = useState<TabKey>(() => {
     const params = new URLSearchParams(window.location.search);
     const t = params.get('tab') as TabKey | null;
-    return t && ['overview', 'business', 'earnings', 'macro', 'whatif', 'backtest', 'portfolio'].includes(t) ? t : 'overview';
+    return t && ['overview', 'business', 'earnings', 'macro', 'whatif', 'backtest', 'watchlist', 'portfolio'].includes(t) ? t : 'overview';
   });
   const [data, setData] = useState<AnalysisResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -190,20 +191,41 @@ export function App() {
     }
   }, [user, symbol]);
 
+  const analysisCacheRef = useRef<Map<string, AnalysisResponse>>(new Map());
+
   const loadTicker = async (sym: string, refresh = false) => {
     const clean = sym.toUpperCase().trim();
     setSymbol(clean);
-    setLoading(true);
     setError(null);
     const url = new URL(window.location.href);
     url.searchParams.set('ticker', clean);
     window.history.replaceState({}, '', url.toString());
+
+    const mem = !refresh ? analysisCacheRef.current.get(clean) : undefined;
+    if (mem) {
+      setData(mem);
+      setLoading(false);
+      return;
+    }
+
+    setLoading(true);
     try {
-      setData(await analyzeStock(clean, refresh));
+      const fresh = await analyzeStock(clean, refresh);
+      analysisCacheRef.current.set(clean, fresh);
+      setData(fresh);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to fetch analysis.');
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleJumpTab = (targetTab: 'earnings' | 'macro', anchorId?: string) => {
+    setTab(targetTab);
+    if (anchorId) {
+      setTimeout(() => {
+        document.getElementById(anchorId)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }, 120);
     }
   };
 
@@ -256,9 +278,10 @@ export function App() {
     else addWatchlist(clean);
   };
 
+  const watchlistTab = { key: 'watchlist' as TabKey, label: `My Watchlist (${watchlist.length})`, icon: <Star className="w-3.5 h-3.5 text-amber-400" /> };
   const tabs = user
-    ? [...PUBLIC_TABS, { key: 'portfolio' as TabKey, label: 'My Portfolio', icon: <Lock className="w-3.5 h-3.5 text-emerald-500" /> }]
-    : PUBLIC_TABS;
+    ? [...PUBLIC_TABS, watchlistTab, { key: 'portfolio' as TabKey, label: 'My Portfolio', icon: <Lock className="w-3.5 h-3.5 text-emerald-500" /> }]
+    : [...PUBLIC_TABS, watchlistTab];
 
   return (
     <div className="min-h-screen flex flex-col">
@@ -287,12 +310,12 @@ export function App() {
               }
             : null
         }
-        showActiveBar={Boolean(data && tab !== 'portfolio' && heroOutOfView)}
+        showActiveBar={Boolean(data && tab !== 'portfolio' && tab !== 'watchlist' && heroOutOfView)}
         onScrollTop={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
         user={user}
         onToggleDark={() => setDark((d) => !d)}
         onSelectSymbol={(s, ref) => {
-          if (tab === 'portfolio') setTab('overview');
+          if (tab === 'portfolio' || tab === 'watchlist') setTab('overview');
           loadTicker(s, ref);
         }}
         onToggleWatchlist={toggleWatchlist}
@@ -323,7 +346,7 @@ export function App() {
           <LoadingSkeleton symbol={symbol} />
         ) : data ? (
           <div className={`space-y-6 transition-opacity ${loading ? 'opacity-60 pointer-events-none' : 'opacity-100'}`}>
-            {tab !== 'portfolio' && (
+            {tab !== 'portfolio' && tab !== 'watchlist' && (
               <div ref={heroRef}>
                 <SellReadinessHero
                   data={data}
@@ -331,6 +354,7 @@ export function App() {
                   isWatchlisted={watchlist.includes(symbol)}
                   onToggleWatchlist={() => toggleWatchlist(symbol)}
                   onAskMetric={openAskForMetric}
+                  onJumpTab={handleJumpTab}
                 />
               </div>
             )}
@@ -379,6 +403,19 @@ export function App() {
             )}
             {tab === 'whatif' && <WhatIfLabSection data={data} dark={dark} />}
             {tab === 'backtest' && <BacktestSection data={data} dark={dark} />}
+            {tab === 'watchlist' && (
+              <WatchlistSection
+                watchlist={watchlist}
+                onAddSymbol={addWatchlist}
+                onRemoveSymbol={removeWatchlist}
+                onSelectSymbol={(sym) => {
+                  setTab('overview');
+                  loadTicker(sym);
+                }}
+                onOpenCompare={() => setWatchlistOpen(true)}
+                onAskMetric={openAskForMetric}
+              />
+            )}
             {tab === 'portfolio' && user && (
               <PortfolioSection
                 dark={dark}

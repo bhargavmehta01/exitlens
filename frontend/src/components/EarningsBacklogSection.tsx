@@ -242,7 +242,7 @@ export const EarningsBacklogSection: React.FC<Props> = ({ data, dark, onAskMetri
           {data.options_flow?.available && (() => {
             const opt = data.options_flow!;
             return (
-              <div className="card-surface p-5 sm:p-6 space-y-3">
+              <div id="options-flow" className="card-surface p-5 sm:p-6 space-y-3 scroll-mt-24">
                 <div className="flex items-start justify-between gap-2 flex-wrap">
                   <div>
                     <h3 className="font-serif-display text-2xl text-[var(--ink-primary)]">
@@ -277,7 +277,7 @@ export const EarningsBacklogSection: React.FC<Props> = ({ data, dark, onAskMetri
           {data.earnings_tone?.available && (() => {
             const et = data.earnings_tone!;
             return (
-              <div className="card-surface p-5 sm:p-6 space-y-3">
+              <div id="earnings-tone" className="card-surface p-5 sm:p-6 space-y-3 scroll-mt-24">
                 <div className="flex items-start justify-between gap-2 flex-wrap">
                   <div>
                     <h3 className="font-serif-display text-2xl text-[var(--ink-primary)]">

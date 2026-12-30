@@ -390,8 +390,17 @@ def fetch_schwab_realtime_quotes(user_id: int, symbols: list[str]) -> dict[str, 
         return {}
 
 
-def fetch_schwab_recent_trades(user_id: int, days: int = 35) -> list[dict[str, Any]]:
-    """Fetch recent TRADE transactions across all active Schwab logins for wash-sale detection."""
+def fetch_schwab_recent_trades(user_id: int, days: int = 35, force_refresh: bool = False) -> list[dict[str, Any]]:
+    """Fetch recent TRADE transactions across all active Schwab logins for wash-sale detection (cached 4h)."""
+    from app.services.cache import get_cache
+
+    cache = get_cache()
+    ck = f"schwab_trades_v1_{user_id}"
+    if not force_refresh:
+        cached = cache.get(ck)
+        if isinstance(cached, list):
+            return cached
+
     tokens = _get_any_active_access_tokens(user_id)
     if not tokens:
         return []
@@ -436,4 +445,5 @@ def fetch_schwab_recent_trades(user_id: int, days: int = 35) -> list[dict[str, A
                                     )
             except Exception:
                 continue
+    cache.set(ck, trades, 4 * 3600)
     return trades

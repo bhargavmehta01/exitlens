@@ -80,3 +80,17 @@ def test_direction_30d_tabpfn_and_fast_portfolio():
     print(f"AAPL portfolio_fast took {dt_fast:.2f}s")
     assert fast_res["buy_readiness"]["score"] is not None
     assert fast_res["quote"]["price"] > 0
+
+
+def test_watchlist_dashboard():
+    from app.services.portfolio import get_watchlist_dashboard
+
+    res = get_watchlist_dashboard(["AAPL", "NET"], None, analyze_ticker, force_refresh=True)
+    assert res["summary"]["total"] == 2
+    assert len(res["items"]) == 2
+    syms = {i["symbol"] for i in res["items"]}
+    assert syms == {"AAPL", "NET"}
+    for item in res["items"]:
+        assert item["price"] is not None and item["price"] > 0
+        assert item["buy_score"] is not None
+

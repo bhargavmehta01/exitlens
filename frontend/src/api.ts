@@ -1,4 +1,4 @@
-import type { AlertSettings, AnalysisResponse, AuthUser, CompareItem, PortfolioDashboard, RecentCongressResponse, SchwabStatus, SearchResult, TopBuysResponse, TrendingResponse, UserAlertItem, WspRecipe, WspRunResponse, WspStatusResponse } from './types';
+import type { AlertSettings, AnalysisResponse, AuthUser, CompareItem, PortfolioDashboard, RecentCongressResponse, SchwabStatus, SearchResult, TopBuysResponse, TrendingResponse, UserAlertItem, WatchlistDashboardResponse, WspRecipe, WspRunResponse, WspStatusResponse } from './types';
 
 export async function searchStocks(query: string): Promise<SearchResult[]> {
   const q = query.trim();
@@ -129,6 +129,15 @@ export async function logoutUser(): Promise<void> {
 }
 
 // --- Private Portfolio & Schwab ---
+export async function fetchWatchlistDashboard(symbols?: string[], refresh = false): Promise<WatchlistDashboardResponse> {
+  const params = new URLSearchParams();
+  if (symbols && symbols.length > 0) params.set('symbols', symbols.join(','));
+  if (refresh) params.set('refresh', '1');
+  const res = await fetch(`/api/watchlist/dashboard?${params.toString()}`, { credentials: 'include' });
+  if (!res.ok) throw new Error('Failed to load watchlist dashboard');
+  return res.json();
+}
+
 export async function fetchPortfolio(refresh = false): Promise<PortfolioDashboard> {
   const res = await fetch(`/api/portfolio?refresh=${refresh ? 1 : 0}`, { credentials: 'include' });
   if (!res.ok) throw new Error('Failed to load portfolio');

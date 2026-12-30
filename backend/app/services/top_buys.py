@@ -78,7 +78,7 @@ def _collect_cached_entries() -> list[dict[str, Any]]:
             return []
         with sqlite3.connect(str(db_path), timeout=5) as conn:
             rows = conn.execute(
-                "SELECT key, payload FROM kv_cache WHERE key LIKE 'analysis_v12_%'"
+                "SELECT key, payload FROM kv_cache WHERE key LIKE 'analysis_v12_%' OR key LIKE 'pf_fast_v1_%'"
             ).fetchall()
         for _, raw in rows:
             try:
@@ -117,7 +117,7 @@ def _run_scan_worker(force_refresh: bool) -> None:
                 if not force_refresh and sym in collected:
                     pass
                 else:
-                    res = analyze_ticker(sym, force_refresh=force_refresh)
+                    res = analyze_ticker(sym, force_refresh=force_refresh, portfolio_fast=True)
                     summary = _extract_summary(res)
                     if summary:
                         collected[summary["symbol"]] = summary

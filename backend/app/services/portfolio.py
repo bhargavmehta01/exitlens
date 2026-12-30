@@ -26,14 +26,21 @@ from app.services.liquidity import get_liquidity_bundle
 
 logger = logging.getLogger(__name__)
 _pf_lock = threading.Lock()
-PORTFOLIO_DASH_TTL = 600  # 10 minutes
+_refreshing_users: set[int] = set()
+_refreshing_watchlists: set[str] = set()
+PORTFOLIO_DASH_TTL = 900  # 15 minutes fresh
+PORTFOLIO_STALE_TTL = 24 * 3600  # 24 hours stale-while-revalidate
 PORTFOLIO_OPT_TTL = 4 * 3600  # 4 hours
+WATCHLIST_DASH_TTL = 600  # 10 minutes fresh
+WATCHLIST_STALE_TTL = 24 * 3600
 
 
-def invalidate_portfolio_cache(user_id: int) -> None:
+def invalidate_portfolio_cache(user_id: int, clear_stale: bool = False) -> None:
     try:
         cache = get_cache()
         cache.delete(f"pf_dash_v2_{user_id}")
+        if clear_stale:
+            cache.delete(f"pf_dash_stale_v2_{user_id}")
     except Exception:
         pass
 
@@ -587,7 +594,7 @@ def _optimize_portfolio(symbols: list[str], weights_cur: np.ndarray) -> tuple[di
         return {"available": False}, None
 
 
-def get_portfolio_dashboard(user_id: int, analyze_fn: Any, force_refresh: bool = False) -> dict[str, Any]:
+def _build_portfolio_dashboard(user_id: int, analyze_fn: Any, force_refresh: bool = False) -> dict[str, Any]:
     from app.services.schwab import (
         auto_sync_stale_connections,
         fetch_schwab_realtime_quotes,
@@ -597,20 +604,10 @@ def get_portfolio_dashboard(user_id: int, analyze_fn: Any, force_refresh: bool =
 
     cache = get_cache()
     dash_key = f"pf_dash_v2_{user_id}"
+    stale_key = f"pf_dash_stale_v2_{user_id}"
 
-    # Auto-sync any active Schwab login older than 15 minutes so new trades appear automatically
-    auto_synced = []
-    if force_refresh:
-        auto_synced = auto_sync_stale_connections(user_id, max_age_sec=60)
-    else:
-        auto_synced = auto_sync_stale_connections(user_id, max_age_sec=900)
-    if auto_synced:
-        invalidate_portfolio_cache(user_id)
-
-    if not force_refresh and not auto_synced:
-        cached_dash = cache.get(dash_key)
-        if cached_dash:
-            return cached_dash
+    # Auto-sync any active Schwab login older than 15 minutes (or 60s on explicit Refresh)
+    auto_synced = auto_sync_stale_connections(user_id, max_age_sec=60 if force_refresh else 900)
 
     with _pf_lock:
         with get_conn() as conn:
@@ -791,7 +788,7 @@ def get_portfolio_dashboard(user_id: int, analyze_fn: Any, force_refresh: bool =
 
     alert_cfg = get_alert_settings(user_id)
     schwab_conns = get_schwab_status(user_id).get("connections", [])
-    recent_trades = fetch_schwab_recent_trades(user_id, days=35)
+    recent_trades = fetch_schwab_recent_trades(user_id, days=35, force_refresh=force_refresh)
     tax_guard = compute_tax_wash_sale_guard(
         user_id=user_id,
         accounts=accts,
@@ -845,11 +842,222 @@ def get_portfolio_dashboard(user_id: int, analyze_fn: Any, force_refresh: bool =
             "tax_guard": tax_guard,
             "alerts": alerts,
             "liquidity_regime": liquidity_regime,
+            "refreshing": False,
             "generated_at": datetime.now(timezone.utc).isoformat(),
         }
     )
     cache.set(dash_key, payload, PORTFOLIO_DASH_TTL)
+    cache.set(stale_key, payload, PORTFOLIO_STALE_TTL)
     return payload
+
+
+def _bg_refresh_portfolio(user_id: int, analyze_fn: Any) -> None:
+    try:
+        _build_portfolio_dashboard(user_id, analyze_fn, force_refresh=False)
+    except Exception as exc:
+        logger.warning("Background portfolio SWR refresh failed for user %s: %s", user_id, exc)
+    finally:
+        with _pf_lock:
+            _refreshing_users.discard(user_id)
+
+
+def get_portfolio_dashboard(user_id: int, analyze_fn: Any, force_refresh: bool = False) -> dict[str, Any]:
+    cache = get_cache()
+    dash_key = f"pf_dash_v2_{user_id}"
+    stale_key = f"pf_dash_stale_v2_{user_id}"
+
+    if not force_refresh:
+        fresh = cache.get(dash_key)
+        if fresh:
+            return {**fresh, "refreshing": user_id in _refreshing_users}
+        stale = cache.get(stale_key)
+        if stale:
+            should_spawn = False
+            with _pf_lock:
+                if user_id not in _refreshing_users:
+                    _refreshing_users.add(user_id)
+                    should_spawn = True
+            if should_spawn:
+                threading.Thread(
+                    target=_bg_refresh_portfolio,
+                    args=(user_id, analyze_fn),
+                    name=f"pf-swr-{user_id}",
+                    daemon=True,
+                ).start()
+            return {**stale, "refreshing": True}
+
+    return _build_portfolio_dashboard(user_id, analyze_fn, force_refresh=force_refresh)
+
+
+def _build_watchlist_dashboard(
+    symbols: list[str],
+    user_id: int | None,
+    analyze_fn: Any,
+    cache_key: str,
+    stale_key: str,
+) -> dict[str, Any]:
+    from app.services.schwab import fetch_schwab_realtime_quotes
+
+    cache = get_cache()
+    cleaned: list[str] = []
+    seen: set[str] = set()
+    for raw in symbols:
+        try:
+            s = _clean_watchlist_symbol(raw)
+        except ValueError:
+            continue
+        if s not in seen:
+            seen.add(s)
+            cleaned.append(s)
+        if len(cleaned) >= _MAX_WATCHLIST_SIZE:
+            break
+
+    if not cleaned:
+        return sanitize_json(
+            {
+                "items": [],
+                "summary": {"total": 0, "strong_buys": 0, "trim_watch": 0, "imminent_earnings": 0, "avg_buy_score": 0, "avg_sell_score": 0},
+                "quote_source": "yahoo",
+                "realtime_quote_count": 0,
+                "refreshing": False,
+                "generated_at": datetime.now(timezone.utc).isoformat(),
+            }
+        )
+
+    def _enrich_wl(s: str) -> tuple[str, dict[str, Any] | None]:
+        try:
+            try:
+                return s, analyze_fn(s, portfolio_fast=True)
+            except TypeError:
+                return s, analyze_fn(s)
+        except Exception as exc:
+            logger.warning("Watchlist enrich failed for %s: %s", s, exc)
+            return s, None
+
+    enriched: dict[str, dict[str, Any]] = {}
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        futs = [pool.submit(_enrich_wl, s) for s in cleaned]
+        for f in as_completed(futs):
+            s, r = f.result()
+            if r:
+                enriched[s] = r
+
+    rt_quotes = fetch_schwab_realtime_quotes(user_id, cleaned) if user_id else {}
+
+    items = []
+    for s in cleaned:
+        res = enriched.get(s)
+        # Overlay richer ML/Options/8-K metrics ONLY if full analysis is already cached (0ms cost!)
+        full_cached = cache.get(f"analysis_v12_{s}")
+        rt = rt_quotes.get(s)
+        q = (res.get("quote") or {}) if res else {}
+        t = (res.get("technicals") or {}) if res else {}
+        price = rt["last"] if rt else q.get("price")
+        day_chg = rt.get("day_change_pct") if rt else q.get("day_change_pct")
+        hi52 = q.get("fifty_two_week_high")
+        lo52 = q.get("fifty_two_week_low")
+        range_pct = None
+        if price and hi52 and lo52 and hi52 > lo52:
+            range_pct = round(max(0.0, min(100.0, ((price - lo52) / (hi52 - lo52)) * 100.0)), 0)
+        tgt = q.get("target_mean_price")
+        upside = round(((tgt / price) - 1.0) * 100.0, 1) if (tgt and price and price > 0) else None
+        src_rich = full_cached if full_cached else (res if res else {})
+        d30 = (src_rich.get("direction_30d") or {}) if src_rich else {}
+        of = (src_rich.get("options_flow") or {}) if src_rich else {}
+        et = (src_rich.get("earnings_tone") or {}) if src_rich else {}
+        sector = _resolve_holding_sector(s, res)
+        items.append(
+            {
+                "symbol": s,
+                "name": (res.get("company") or {}).get("short_name") if res else s,
+                "sector": sector,
+                "price": round(float(price), 2) if isinstance(price, (int, float)) else None,
+                "day_change_pct": day_chg,
+                "quote_source": "schwab_realtime" if rt else "yahoo",
+                "range_52w_pct": range_pct,
+                "low_52w": lo52,
+                "high_52w": hi52,
+                "action_zone": (res.get("buy_readiness") or {}).get("action_zone") if res else "Unavailable",
+                "buy_score": (res.get("buy_readiness") or {}).get("score") if res else None,
+                "sell_score": (res.get("sell_readiness") or {}).get("score") if res else None,
+                "days_to_earnings": ((res.get("earnings_playbook") or {}).get("next_earnings") or {}).get("days_away") if res else None,
+                "target_upside_pct": upside,
+                "rsi14": t.get("rsi14"),
+                "prob_up_30d_pct": d30.get("prob_up_30d_pct") if d30.get("available") else None,
+                "conviction_tier": d30.get("conviction_tier") if d30.get("available") else None,
+                "implied_move_pct": of.get("implied_move_pct") if of.get("available") else None,
+                "guidance_posture": et.get("guidance_posture") if et.get("available") else None,
+                "insider_signal": (res.get("insiders") or {}).get("signal") if res else None,
+            }
+        )
+
+    b_scores = [x["buy_score"] for x in items if x["buy_score"] is not None]
+    s_scores = [x["sell_score"] for x in items if x["sell_score"] is not None]
+    summary = {
+        "total": len(items),
+        "strong_buys": sum(1 for x in items if "buy" in x["action_zone"].lower() or "accumulate" in x["action_zone"].lower()),
+        "trim_watch": sum(1 for x in items if "trim" in x["action_zone"].lower() or "exit" in x["action_zone"].lower()),
+        "imminent_earnings": sum(1 for x in items if x["days_to_earnings"] is not None and 0 <= x["days_to_earnings"] <= 35),
+        "avg_buy_score": round(sum(b_scores) / len(b_scores)) if b_scores else 0,
+        "avg_sell_score": round(sum(s_scores) / len(s_scores)) if s_scores else 0,
+    }
+    payload = sanitize_json(
+        {
+            "items": items,
+            "summary": summary,
+            "quote_source": "schwab_realtime" if rt_quotes else "yahoo",
+            "realtime_quote_count": len(rt_quotes),
+            "refreshing": False,
+            "generated_at": datetime.now(timezone.utc).isoformat(),
+        }
+    )
+    cache.set(cache_key, payload, WATCHLIST_DASH_TTL)
+    cache.set(stale_key, payload, WATCHLIST_STALE_TTL)
+    return payload
+
+
+def _bg_refresh_watchlist(symbols: list[str], user_id: int | None, analyze_fn: Any, ck: str, sk: str) -> None:
+    try:
+        _build_watchlist_dashboard(symbols, user_id, analyze_fn, ck, sk)
+    except Exception as exc:
+        logger.warning("Background watchlist refresh failed: %s", exc)
+    finally:
+        with _pf_lock:
+            _refreshing_watchlists.discard(ck)
+
+
+def get_watchlist_dashboard(
+    symbols: list[str],
+    user_id: int | None,
+    analyze_fn: Any,
+    force_refresh: bool = False,
+) -> dict[str, Any]:
+    cache = get_cache()
+    sig = hashlib.sha1(",".join(sorted(s.upper().strip() for s in symbols if s.strip())).encode()).hexdigest()[:12]
+    ck = f"wl_dash_v1_{user_id or 'anon'}_{sig}"
+    sk = f"wl_dash_stale_v1_{user_id or 'anon'}_{sig}"
+
+    if not force_refresh:
+        fresh = cache.get(ck)
+        if fresh:
+            return {**fresh, "refreshing": ck in _refreshing_watchlists}
+        stale = cache.get(sk)
+        if stale:
+            should_spawn = False
+            with _pf_lock:
+                if ck not in _refreshing_watchlists:
+                    _refreshing_watchlists.add(ck)
+                    should_spawn = True
+            if should_spawn:
+                threading.Thread(
+                    target=_bg_refresh_watchlist,
+                    args=(symbols, user_id, analyze_fn, ck, sk),
+                    name=f"wl-swr-{sig}",
+                    daemon=True,
+                ).start()
+            return {**stale, "refreshing": True}
+
+    return _build_watchlist_dashboard(symbols, user_id, analyze_fn, ck, sk)
 
 
 _WATCHLIST_SYMBOL_RE = re.compile(r"^[A-Z0-9.\-]{1,12}$")

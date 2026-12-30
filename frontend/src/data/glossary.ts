@@ -1096,6 +1096,14 @@ export const METRIC_GLOSSARY: Record<string, MetricHelp> = {
     why: 'Proves honestly whether the 30-day model actually beats a naive coin flip on THIS stock out-of-sample.',
     howToRead: 'Positive Brier Skill (> +3%) + AUC > 0.57 = genuine historical signal. Negative Brier Skill = noisy ticker, treat 30D forecast as Coin Flip.',
   },
+  watchlist_hub: {
+    id: 'watchlist_hub',
+    term: 'My Watchlist Command Center',
+    category: 'Portfolio',
+    what: 'A full Portfolio-style table for every ticker you track—showing live quotes (Schwab real-time when connected), 52-week range position, Action Zones, Buy/Sell scores, 30D TabPFN probability, target upside, and earnings countdown.',
+    why: 'Lets you scan, filter, and rank all potential buy/sell candidates side-by-side without typing them into search one at a time.',
+    howToRead: 'Filter by Buy Zones or Earnings ≤35d, sort by Buy Score or Target Upside %, and click any row to jump into its full analysis.',
+  },
 };
 
 export const GLOSSARY_LIST: MetricHelp[] = Object.values(METRIC_GLOSSARY);

@@ -235,6 +235,7 @@ export interface PortfolioDashboard {
   factors?: PortfolioFactorsData;
   tax_guard?: TaxWashSaleGuardData;
   alerts?: UserAlertItem[];
+  refreshing?: boolean;
   generated_at?: string;
   liquidity_regime?: {
     score_100: number;
@@ -1128,6 +1129,45 @@ export interface EarningsToneData {
     negative: number;
     kind: 'quote' | 'guidance';
   }[];
+}
+
+export interface WatchlistDashboardItem {
+  symbol: string;
+  name: string;
+  sector: string;
+  price: number | null;
+  day_change_pct: number | null;
+  quote_source?: 'schwab_realtime' | 'yahoo' | string;
+  range_52w_pct: number | null;
+  low_52w: number | null;
+  high_52w: number | null;
+  action_zone: string;
+  buy_score: number | null;
+  sell_score: number | null;
+  days_to_earnings: number | null;
+  target_upside_pct: number | null;
+  rsi14: number | null;
+  prob_up_30d_pct: number | null;
+  conviction_tier: string | null;
+  implied_move_pct: number | null;
+  guidance_posture: string | null;
+  insider_signal: string | null;
+}
+
+export interface WatchlistDashboardResponse {
+  items: WatchlistDashboardItem[];
+  summary: {
+    total: number;
+    strong_buys: number;
+    trim_watch: number;
+    imminent_earnings: number;
+    avg_buy_score: number;
+    avg_sell_score: number;
+  };
+  quote_source?: 'schwab_realtime' | 'yahoo' | string;
+  realtime_quote_count?: number;
+  refreshing?: boolean;
+  generated_at: string;
 }
 
 export interface Direction30dData {

@@ -22,6 +22,7 @@ import { clsTone, fmtMoney, fmtPct, fmtPrice } from '../utils/format';
 
 type HoldingSortKey = 'symbol' | 'shares' | 'avg_cost' | 'market_value' | 'unrealized_pl_pct' | 'action_zone' | 'buy_score' | 'sell_score' | 'days_to_earnings';
 type HoldingQuickFilter = 'all' | 'winners' | 'losers' | 'earnings';
+type PortfolioSubView = 'all' | 'holdings' | 'alerts' | 'tax' | 'factors' | 'connect';
 
 function zoneBadgeClass(zone: string): string {
   const z = zone.toLowerCase();
@@ -49,7 +50,9 @@ export const PortfolioSection: React.FC<Props> = ({ dark, onSelectSymbol, onAskM
   const [schwabLabel, setSchwabLabel] = useState('Bhargav Schwab');
   const [schwabOwner, setSchwabOwner] = useState('Mine');
   const [syncingAll, setSyncingAll] = useState(false);
+  const [subView, setSubView] = useState<PortfolioSubView>('all');
   const [showAlertCfg, setShowAlertCfg] = useState(false);
+  const swrTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [alertCfg, setAlertCfg] = useState<AlertSettings>({
     sell_threshold: 62,
     buy_threshold: 68,
@@ -144,6 +147,7 @@ export const PortfolioSection: React.FC<Props> = ({ dark, onSelectSymbol, onAskM
   const gridColor = dark ? 'rgba(148,163,184,0.12)' : 'rgba(30,41,59,0.08)';
 
   const reload = async (forceRefresh = false) => {
+    if (swrTimerRef.current) clearTimeout(swrTimerRef.current);
     setLoading(true);
     try {
       const [p, s, aCfg] = await Promise.all([
@@ -154,6 +158,9 @@ export const PortfolioSection: React.FC<Props> = ({ dark, onSelectSymbol, onAskM
       setPf(p);
       setSchwab(s);
       if (aCfg) setAlertCfg(aCfg);
+      if (p.refreshing) {
+        swrTimerRef.current = setTimeout(() => reload(false), 6000);
+      }
     } catch (e) {
       setErr(e instanceof Error ? e.message : 'Failed to load portfolio.');
     } finally {
@@ -180,6 +187,10 @@ export const PortfolioSection: React.FC<Props> = ({ dark, onSelectSymbol, onAskM
 
   useEffect(() => {
     reload();
+    return () => {
+      if (swrTimerRef.current) clearTimeout(swrTimerRef.current);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const handleCsv = async (file: File) => {
@@ -262,6 +273,11 @@ export const PortfolioSection: React.FC<Props> = ({ dark, onSelectSymbol, onAskM
           </h2>
         </div>
         <div className="flex items-center gap-2 flex-wrap self-start">
+          {pf?.refreshing && (
+            <span className="px-2.5 py-1 rounded-full text-[10px] font-medium bg-sky-500/10 text-sky-700 dark:text-sky-300 border border-sky-500/25">
+              Syncing latest quotes in background…
+            </span>
+          )}
           {pf?.quote_source === 'schwab_realtime' && (
             <span className="px-2.5 py-1 rounded-full text-[10px] font-semibold bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30">
               ● Live Schwab Quotes ({pf.realtime_quote_count})
@@ -310,17 +326,65 @@ export const PortfolioSection: React.FC<Props> = ({ dark, onSelectSymbol, onAskM
 
       {/* Summary Cards */}
       {pf && (
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
-          <Stat label="Total Value" tip="pf_total_value" onAsk={onAskMetric} value={fmtMoney(pf.summary.total_value)} />
-          <Stat label="Unrealized P&L" tip="pf_unrealized_pl" onAsk={onAskMetric} value={fmtMoney(pf.summary.unrealized_pl)} sub={fmtPct(pf.summary.unrealized_pl_pct)} tone={clsTone(pf.summary.unrealized_pl)} />
-          <Stat label="Cash Reserve" tip="pf_cash_reserve" onAsk={onAskMetric} value={fmtMoney(pf.summary.cash_value)} sub={`${pf.summary.cash_pct}% of total`} />
-          <Stat label="Top-3 Concentration" tip="portfolio_concentration" onAsk={onAskMetric} value={`${pf.summary.top3_pct}%`} sub={`Top-1: ${pf.summary.top1_pct}%`} />
-          <Stat label="Portfolio Vol / Sharpe" tip="portfolio_vol_sharpe" onAsk={onAskMetric} value={pf.optimizer.available ? `${pf.optimizer.portfolio_vol_pct}% / ${pf.optimizer.portfolio_sharpe}` : '—'} />
-          <Stat label="Imminent Earnings" tip="imminent_earnings" onAsk={onAskMetric} value={`${pf.summary.imminent_earnings_count}`} sub="holdings ≤35d" />
+        <div className="space-y-3">
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+            <Stat label="Total Value" tip="pf_total_value" onAsk={onAskMetric} value={fmtMoney(pf.summary.total_value)} />
+            <Stat label="Unrealized P&L" tip="pf_unrealized_pl" onAsk={onAskMetric} value={fmtMoney(pf.summary.unrealized_pl)} sub={fmtPct(pf.summary.unrealized_pl_pct)} tone={clsTone(pf.summary.unrealized_pl)} />
+            <Stat label="Cash Reserve" tip="pf_cash_reserve" onAsk={onAskMetric} value={fmtMoney(pf.summary.cash_value)} sub={`${pf.summary.cash_pct}% of total`} />
+            <Stat label="Top-3 Concentration" tip="portfolio_concentration" onAsk={onAskMetric} value={`${pf.summary.top3_pct}%`} sub={`Top-1: ${pf.summary.top1_pct}%`} />
+            <Stat label="Portfolio Vol / Sharpe" tip="portfolio_vol_sharpe" onAsk={onAskMetric} value={pf.optimizer.available ? `${pf.optimizer.portfolio_vol_pct}% / ${pf.optimizer.portfolio_sharpe}` : '—'} />
+            <Stat label="Imminent Earnings" tip="imminent_earnings" onAsk={onAskMetric} value={`${pf.summary.imminent_earnings_count}`} sub="holdings ≤35d" />
+          </div>
+
+          {/* Quick Sub-View Tabs — puts Alerts & Wash-Sale Guard 1 click away at the top */}
+          <div className="flex items-center gap-1.5 flex-wrap pt-1">
+            {([
+              { key: 'all', label: 'All Sections' },
+              { key: 'holdings', label: `Holdings (${pf.holdings.length})` },
+              { key: 'alerts', label: `Alerts & Watchdog (${(pf.alerts || []).length})` },
+              { key: 'tax', label: `Tax & Wash-Sale (${pf.tax_guard?.wash_sale_hazards?.length || 0})` },
+              { key: 'factors', label: 'FF5 Factors & Optimizer' },
+              { key: 'connect', label: 'Schwab Connect' },
+            ] as { key: PortfolioSubView; label: string }[]).map((v) => (
+              <button
+                key={v.key}
+                type="button"
+                onClick={() => setSubView(v.key)}
+                className={`px-3 py-1 rounded-full text-[11px] font-medium border transition cursor-pointer ${
+                  subView === v.key
+                    ? 'bg-slate-900 text-amber-100 border-slate-900 dark:bg-amber-300/20 dark:text-amber-200 dark:border-amber-300/40 font-semibold'
+                    : 'bg-[var(--bg-card)] text-[var(--ink-muted)] border-[var(--border-subtle)] hover:text-[var(--ink-primary)]'
+                }`}
+              >
+                {v.label}
+              </button>
+            ))}
+          </div>
+
+          {subView === 'all' && ((pf.alerts || []).length > 0 || (pf.tax_guard?.wash_sale_hazards?.length || 0) > 0) && (
+            <div className="subtle-surface px-4 py-2.5 flex items-center justify-between flex-wrap gap-2 text-xs border-l-4 border-l-amber-500">
+              <div className="flex items-center gap-2 flex-wrap">
+                <Bell className="w-3.5 h-3.5 text-amber-500" />
+                <span>
+                  <strong className="text-[var(--ink-primary)]">{(pf.alerts || []).length} active alert{(pf.alerts || []).length === 1 ? '' : 's'}</strong>
+                  {' '}· <strong className="text-[var(--ink-primary)]">{pf.tax_guard?.wash_sale_hazards?.length || 0} wash-sale overlap{(pf.tax_guard?.wash_sale_hazards?.length || 0) === 1 ? '' : 's'}</strong>
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                <button type="button" onClick={() => setSubView('alerts')} className="px-2.5 py-1 rounded-lg bg-[var(--bg-card)] border border-[var(--border-subtle)] text-[11px] font-medium cursor-pointer">
+                  Open Alerts &amp; Webhook →
+                </button>
+                <button type="button" onClick={() => setSubView('tax')} className="px-2.5 py-1 rounded-lg bg-[var(--bg-card)] border border-[var(--border-subtle)] text-[11px] font-medium cursor-pointer">
+                  Open Tax &amp; Wash-Sale →
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       )}
 
       {/* Import / Connect Cards: Schwab CSV + Official OAuth2 API */}
+      {(subView === 'all' || subView === 'connect') && (
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
         {/* Instant Schwab CSV Import */}
         <div className="card-surface p-5 space-y-3">
@@ -421,9 +485,10 @@ export const PortfolioSection: React.FC<Props> = ({ dark, onSelectSymbol, onAskM
           )}
         </div>
       </div>
+      )}
 
       {/* Connected Accounts Strip */}
-      {(pf?.accounts || []).length > 0 && (
+      {(subView === 'all' || subView === 'connect' || subView === 'holdings') && (pf?.accounts || []).length > 0 && (
         <div className="flex gap-2.5 flex-wrap">
           {pf!.accounts.map((a) => (
             <div key={a.id} className="subtle-surface px-3.5 py-2 text-xs flex items-center gap-3">
@@ -442,6 +507,7 @@ export const PortfolioSection: React.FC<Props> = ({ dark, onSelectSymbol, onAskM
       {/* Combined Holdings Table */}
       {(pf?.holdings || []).length > 0 && (
         <>
+          {(subView === 'all' || subView === 'holdings') && (
           <div className="card-surface p-5 sm:p-6 space-y-3">
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
               <h3 className="font-serif-display text-2xl text-[var(--ink-primary)]">
@@ -566,8 +632,10 @@ export const PortfolioSection: React.FC<Props> = ({ dark, onSelectSymbol, onAskM
               </table>
             </div>
           </div>
+          )}
 
           {/* Sector Allocation & PyPortfolioOpt */}
+          {(subView === 'all' || subView === 'factors') && (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
             <div className="lg:col-span-5 card-surface p-5 sm:p-6">
               <h3 className="font-serif-display text-2xl text-[var(--ink-primary)] mb-2">
@@ -604,9 +672,10 @@ export const PortfolioSection: React.FC<Props> = ({ dark, onSelectSymbol, onAskM
               )}
             </div>
           </div>
+          )}
 
           {/* Fama-French 5-Factor + Momentum Attribution */}
-          {pf?.factors?.available && (
+          {(subView === 'all' || subView === 'factors') && pf?.factors?.available && (
             <div className="card-surface p-5 sm:p-6 space-y-4">
               <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
                 <div>
@@ -652,9 +721,11 @@ export const PortfolioSection: React.FC<Props> = ({ dark, onSelectSymbol, onAskM
           )}
 
           {/* Automated Alerts & Watchdog + Tax-Loss / Cross-Account Wash-Sale Guard */}
+          {(subView === 'all' || subView === 'alerts' || subView === 'tax') && (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
             {/* Alerts & Webhook Watchdog */}
-            <div className="lg:col-span-6 card-surface p-5 sm:p-6 space-y-3">
+            {(subView === 'all' || subView === 'alerts') && (
+            <div className={`${subView === 'alerts' ? 'lg:col-span-12' : 'lg:col-span-6'} card-surface p-5 sm:p-6 space-y-3`}>
               <div className="flex items-center justify-between gap-2 flex-wrap">
                 <div className="flex items-center gap-2">
                   <Bell className="w-4 h-4 text-[var(--accent-gold)]" />
@@ -736,9 +807,11 @@ export const PortfolioSection: React.FC<Props> = ({ dark, onSelectSymbol, onAskM
                 </div>
               )}
             </div>
+            )}
 
             {/* Tax-Loss Harvesting & Cross-Account Wash-Sale Guard */}
-            <div className="lg:col-span-6 card-surface p-5 sm:p-6 space-y-3">
+            {(subView === 'all' || subView === 'tax') && (
+            <div className={`${subView === 'tax' ? 'lg:col-span-12' : 'lg:col-span-6'} card-surface p-5 sm:p-6 space-y-3`}>
               <div className="flex items-center justify-between gap-2 flex-wrap">
                 <div className="flex items-center gap-2">
                   <ShieldAlert className="w-4 h-4 text-amber-500" />
@@ -802,7 +875,9 @@ export const PortfolioSection: React.FC<Props> = ({ dark, onSelectSymbol, onAskM
                 </div>
               )}
             </div>
+            )}
           </div>
+          )}
         </>
       )}
     </section>

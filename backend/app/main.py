@@ -47,6 +47,7 @@ from app.services.portfolio import (
     get_portfolio_dashboard,
     get_user_symbol_position,
     get_user_watchlist,
+    get_watchlist_dashboard,
     import_schwab_csv,
     init_portfolio_db,
     invalidate_portfolio_cache,
@@ -393,7 +394,7 @@ async def portfolio_import_csv(
     try:
         text = raw.decode("utf-8-sig", errors="replace")
         res = import_schwab_csv(user["id"], text, account_name, owner_label)
-        invalidate_portfolio_cache(user["id"])
+        invalidate_portfolio_cache(user["id"], clear_stale=True)
         return res
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
@@ -408,7 +409,7 @@ def portfolio_create_account(body: ManualAccountBody, user: dict = Depends(requi
 @app.delete("/api/portfolio/accounts/{account_id}")
 def portfolio_delete_account(account_id: int, user: dict = Depends(require_user)):
     delete_account(user["id"], account_id)
-    invalidate_portfolio_cache(user["id"])
+    invalidate_portfolio_cache(user["id"], clear_stale=True)
     return {"ok": True}
 
 
@@ -437,6 +438,29 @@ def portfolio_delete_position(position_id: int, user: dict = Depends(require_use
 
 
 # --- Private Saved Watchlist Endpoints (Strictly Per-User Isolated) ---
+
+@app.get("/api/watchlist/dashboard")
+def watchlist_dashboard(
+    request: Request,
+    symbols: str = Query("", description="Comma-separated symbols for guests"),
+    refresh: int = Query(0, ge=0, le=1),
+):
+    user = get_optional_user(request)
+    if symbols.strip():
+        sym_list = [s.strip().upper() for s in symbols.split(",") if s.strip()]
+    elif user:
+        sym_list = get_user_watchlist(user["id"])
+    else:
+        sym_list = ["NET", "CRWD", "AAPL"]
+    return sanitize_json(
+        get_watchlist_dashboard(
+            sym_list,
+            user_id=user["id"] if user else None,
+            analyze_fn=analyze_ticker,
+            force_refresh=bool(refresh),
+        )
+    )
+
 
 @app.get("/api/watchlist")
 def watchlist_get(user: dict = Depends(require_user)):

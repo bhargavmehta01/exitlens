@@ -183,53 +183,6 @@ export const RiskAnalyticsSection: React.FC<Props> = ({ data, dark, onAskMetric 
         </h2>
       </div>
 
-      {/* QuantStats Metrics Strip */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
-        <Tile label="Sharpe (5Y)" tip="sharpe" symbol={data.symbol} onAsk={onAskMetric} value={rp.sharpe_5y !== null ? rp.sharpe_5y.toFixed(2) : '—'} sub={`Rf = ${rp.risk_free_rate_pct}%`} />
-        <Tile label="Sortino (5Y)" tip="sortino" symbol={data.symbol} onAsk={onAskMetric} value={rp.sortino_5y !== null ? rp.sortino_5y.toFixed(2) : '—'} sub="Downside adjusted" />
-        <Tile label="Calmar Ratio" tip="calmar" symbol={data.symbol} onAsk={onAskMetric} value={rp.calmar_5y !== null ? rp.calmar_5y.toFixed(2) : '—'} sub="Return / Max DD" />
-        <Tile label="5Y Max Drawdown" tip="max_drawdown" symbol={data.symbol} onAsk={onAskMetric} value={fmtPct(rp.max_dd_5y_pct, false)} sub={`Ann. Vol ${rp.ann_volatility_5y_pct ?? '—'}%`} />
-        <Tile label="10% Stress (20D)" tip="stress_10pct" symbol={data.symbol} onAsk={onAskMetric} value={rp.stress_downside_20d_pct !== null ? `-${rp.stress_downside_20d_pct.toFixed(1)}%` : '—'} sub={`5D: -${rp.stress_downside_5d_pct ?? '—'}%`} />
-        <Tile label="10% Stress (60D)" tip="stress_10pct" symbol={data.symbol} onAsk={onAskMetric} value={rp.stress_downside_60d_pct !== null ? `-${rp.stress_downside_60d_pct.toFixed(1)}%` : '—'} sub="Worst decile" />
-      </div>
-
-      {/* Monte Carlo 90-Day Probability Cone */}
-      {mc?.available && (
-        <div className="card-surface p-5 sm:p-6 space-y-3">
-          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
-            <div>
-              <div className="flex items-center gap-2">
-                <TrendingUp className="w-4 h-4 text-[var(--accent-gold)]" />
-                <h3 className="font-serif-display text-2xl text-[var(--ink-primary)]">
-                  90-Day Monte Carlo Probability Cone
-                  <InfoTip id="monte_carlo" symbol={data.symbol} onAsk={onAskMetric} />
-                </h3>
-              </div>
-              <p className="text-xs text-[var(--ink-muted)]">
-                2,000 fat-tailed (Student-t) paths calibrated to trailing 1Y volatility with conservative drift
-              </p>
-            </div>
-            <div className="flex items-center gap-2 flex-wrap text-xs font-mono-num">
-              <span className="px-2.5 py-1 rounded-full bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30">
-                P(≥+15%): {mc.prob_up_15pct}%
-              </span>
-              <span className="px-2.5 py-1 rounded-full bg-rose-500/12 text-rose-700 dark:text-rose-300 border border-rose-500/30">
-                P(≤−15%): {mc.prob_down_15pct}%
-              </span>
-              {mc.prob_hit_atr_stop_pct !== null && mc.prob_hit_atr_stop_pct !== undefined && (
-                <span className="px-2.5 py-1 rounded-full bg-amber-500/12 text-amber-800 dark:text-amber-200 border border-amber-500/30">
-                  P(hit ATR stop): {mc.prob_hit_atr_stop_pct}%
-                </span>
-              )}
-            </div>
-          </div>
-          <EChartBox option={mcOption} height={270} />
-          <div className="text-[11px] font-mono-num text-[var(--ink-muted)]">
-            90D range (p10–p90): <strong className="text-[var(--ink-primary)]">{fmtPrice(mc.p10_90d)} – {fmtPrice(mc.p90_90d)}</strong> (median {fmtPrice(mc.p50_90d)})
-          </div>
-        </div>
-      )}
-
       {/* 30-Day Direction Probability (TabPFN v2.5 + Calibrated Multi-Modal Ensemble) */}
       {data.direction_30d?.available && (() => {
         const d30 = data.direction_30d!;
@@ -247,7 +200,7 @@ export const RiskAnalyticsSection: React.FC<Props> = ({ data, dark, onAskMetric 
           ? 'bg-rose-500/10 text-rose-700 dark:text-rose-300 border-rose-500/25'
           : 'bg-amber-500/12 text-amber-800 dark:text-amber-200 border-amber-500/30';
         return (
-          <div className="card-surface p-5 sm:p-6 space-y-4 border-l-4 border-l-sky-500">
+          <div id="direction-30d" className="card-surface p-5 sm:p-6 space-y-4 border-l-4 border-l-sky-500 scroll-mt-24">
             <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-2">
               <div>
                 <div className="flex items-center gap-2 flex-wrap">
@@ -346,6 +299,53 @@ export const RiskAnalyticsSection: React.FC<Props> = ({ data, dark, onAskMetric 
           </div>
         );
       })()}
+
+      {/* QuantStats Metrics Strip */}
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+        <Tile label="Sharpe (5Y)" tip="sharpe" symbol={data.symbol} onAsk={onAskMetric} value={rp.sharpe_5y !== null ? rp.sharpe_5y.toFixed(2) : '—'} sub={`Rf = ${rp.risk_free_rate_pct}%`} />
+        <Tile label="Sortino (5Y)" tip="sortino" symbol={data.symbol} onAsk={onAskMetric} value={rp.sortino_5y !== null ? rp.sortino_5y.toFixed(2) : '—'} sub="Downside adjusted" />
+        <Tile label="Calmar Ratio" tip="calmar" symbol={data.symbol} onAsk={onAskMetric} value={rp.calmar_5y !== null ? rp.calmar_5y.toFixed(2) : '—'} sub="Return / Max DD" />
+        <Tile label="5Y Max Drawdown" tip="max_drawdown" symbol={data.symbol} onAsk={onAskMetric} value={fmtPct(rp.max_dd_5y_pct, false)} sub={`Ann. Vol ${rp.ann_volatility_5y_pct ?? '—'}%`} />
+        <Tile label="10% Stress (20D)" tip="stress_10pct" symbol={data.symbol} onAsk={onAskMetric} value={rp.stress_downside_20d_pct !== null ? `-${rp.stress_downside_20d_pct.toFixed(1)}%` : '—'} sub={`5D: -${rp.stress_downside_5d_pct ?? '—'}%`} />
+        <Tile label="10% Stress (60D)" tip="stress_10pct" symbol={data.symbol} onAsk={onAskMetric} value={rp.stress_downside_60d_pct !== null ? `-${rp.stress_downside_60d_pct.toFixed(1)}%` : '—'} sub="Worst decile" />
+      </div>
+
+      {/* Monte Carlo 90-Day Probability Cone */}
+      {mc?.available && (
+        <div className="card-surface p-5 sm:p-6 space-y-3">
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+            <div>
+              <div className="flex items-center gap-2">
+                <TrendingUp className="w-4 h-4 text-[var(--accent-gold)]" />
+                <h3 className="font-serif-display text-2xl text-[var(--ink-primary)]">
+                  90-Day Monte Carlo Probability Cone
+                  <InfoTip id="monte_carlo" symbol={data.symbol} onAsk={onAskMetric} />
+                </h3>
+              </div>
+              <p className="text-xs text-[var(--ink-muted)]">
+                2,000 fat-tailed (Student-t) paths calibrated to trailing 1Y volatility with conservative drift
+              </p>
+            </div>
+            <div className="flex items-center gap-2 flex-wrap text-xs font-mono-num">
+              <span className="px-2.5 py-1 rounded-full bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30">
+                P(≥+15%): {mc.prob_up_15pct}%
+              </span>
+              <span className="px-2.5 py-1 rounded-full bg-rose-500/12 text-rose-700 dark:text-rose-300 border border-rose-500/30">
+                P(≤−15%): {mc.prob_down_15pct}%
+              </span>
+              {mc.prob_hit_atr_stop_pct !== null && mc.prob_hit_atr_stop_pct !== undefined && (
+                <span className="px-2.5 py-1 rounded-full bg-amber-500/12 text-amber-800 dark:text-amber-200 border border-amber-500/30">
+                  P(hit ATR stop): {mc.prob_hit_atr_stop_pct}%
+                </span>
+              )}
+            </div>
+          </div>
+          <EChartBox option={mcOption} height={270} />
+          <div className="text-[11px] font-mono-num text-[var(--ink-muted)]">
+            90D range (p10–p90): <strong className="text-[var(--ink-primary)]">{fmtPrice(mc.p10_90d)} – {fmtPrice(mc.p90_90d)}</strong> (median {fmtPrice(mc.p50_90d)})
+          </div>
+        </div>
+      )}
 
       {/* ML Conformal 60-Day Price Target (TabPFN / vegaml / Prophet inspired) */}
       {data.ml_forecast?.available && (() => {

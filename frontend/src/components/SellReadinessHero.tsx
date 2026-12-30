@@ -10,6 +10,7 @@ interface Props {
   isWatchlisted?: boolean;
   onToggleWatchlist?: () => void;
   onAskMetric?: (id: string) => void;
+  onJumpTab?: (tab: 'earnings' | 'macro', anchorId?: string) => void;
 }
 
 const TIER_STYLES = {
@@ -19,7 +20,7 @@ const TIER_STYLES = {
   emerald: { ring: '#059669', badge: 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 border-emerald-500/30' },
 };
 
-export const SellReadinessHero: React.FC<Props> = ({ data, discipline, isWatchlisted, onToggleWatchlist, onAskMetric }) => {
+export const SellReadinessHero: React.FC<Props> = ({ data, discipline, isWatchlisted, onToggleWatchlist, onAskMetric, onJumpTab }) => {
   const { company, quote, sell_readiness: sr, buy_readiness: br, earnings_playbook, technicals, high_52w_synthesis: h52 } = data;
   const style = TIER_STYLES[sr.color] || TIER_STYLES.slate;
   const nxt = earnings_playbook.next_earnings;
@@ -165,6 +166,71 @@ export const SellReadinessHero: React.FC<Props> = ({ data, discipline, isWatchli
           <MetricCell label="Insider (Form 4)" tip="form4_insiders" symbol={company.symbol} onAsk={onAskMetric} value={data.insiders.signal.replace('_', ' ')} tone={data.insiders.signal.includes('buy') ? 'text-emerald-600 dark:text-emerald-400' : data.insiders.signal.includes('sell') ? 'text-rose-600 dark:text-rose-400' : undefined} />
           <MetricCell label="60D Backtest Sell Hit" tip="backtest_sell_hit" symbol={company.symbol} onAsk={onAskMetric} value={data.backtest.horizons?.['60']?.sell_hit_rate_pct !== null && data.backtest.horizons?.['60']?.sell_hit_rate_pct !== undefined ? `${data.backtest.horizons['60'].sell_hit_rate_pct}%` : '—'} sub={`Sharpe ${data.risk_profile.sharpe_5y ?? '—'}`} />
         </div>
+
+        {/* AI & Event Intelligence Strip — surfaces 30D TabPFN, Options Implied Move & 8-K Tone right up front */}
+        {(data.direction_30d?.available || data.options_flow?.available || data.earnings_tone?.available) && (
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-2 border-t border-[var(--border-subtle)] text-xs">
+            {data.direction_30d?.available && (
+              <button
+                type="button"
+                onClick={() => onJumpTab?.('macro', 'direction-30d')}
+                className="text-left subtle-surface px-3 py-2 hover:border-sky-500/50 transition cursor-pointer"
+                title="Click to open full 30-Day Direction Probability card in Macro & Risk"
+              >
+                <div className="text-[10px] uppercase tracking-wider text-sky-600 dark:text-sky-400 font-semibold">
+                  30D Direction {data.direction_30d.tabpfn_active ? '· TabPFN' : ''} →
+                </div>
+                <div className="font-mono-num text-sm font-bold text-[var(--ink-primary)] mt-0.5">
+                  P(Up): {data.direction_30d.prob_up_30d_pct}%
+                </div>
+                <div className="text-[10px] text-[var(--ink-muted)] truncate">
+                  {data.direction_30d.conviction_tier} · AUC {data.direction_30d.roc_auc}
+                </div>
+              </button>
+            )}
+            {data.options_flow?.available && (
+              <button
+                type="button"
+                onClick={() => onJumpTab?.('earnings', 'options-flow')}
+                className="text-left subtle-surface px-3 py-2 hover:border-amber-500/50 transition cursor-pointer"
+                title="Click to open full Options Implied Move & Skew card in Order Book & Insiders"
+              >
+                <div className="text-[10px] uppercase tracking-wider text-amber-700 dark:text-amber-300 font-semibold">
+                  Options Implied Move →
+                </div>
+                <div className="font-mono-num text-sm font-bold text-[var(--ink-primary)] mt-0.5">
+                  ±{data.options_flow.implied_move_pct}% <span className="text-[10px] font-normal text-[var(--ink-muted)]">by {data.options_flow.expiration}</span>
+                </div>
+                <div className="text-[10px] text-[var(--ink-muted)] truncate">
+                  IV {data.options_flow.atm_iv_pct ?? '—'}% · P/C {data.options_flow.put_call_oi_ratio ?? '—'} · Skew {data.options_flow.skew_25d_pct ?? '—'}pp
+                </div>
+              </button>
+            )}
+            {data.earnings_tone?.available && (
+              <button
+                type="button"
+                onClick={() => onJumpTab?.('earnings', 'earnings-tone')}
+                className="text-left subtle-surface px-3 py-2 hover:border-emerald-500/50 transition cursor-pointer"
+                title="Click to open SEC 8-K Earnings Release & Guidance Tone card in Order Book & Insiders"
+              >
+                <div className="text-[10px] uppercase tracking-wider text-emerald-700 dark:text-emerald-300 font-semibold">
+                  8-K Mgmt Tone ({data.earnings_tone.engine === 'finbert_wsp' ? 'FinBERT' : 'Lex'}) →
+                </div>
+                <div className="font-mono-num text-sm font-bold text-[var(--ink-primary)] mt-0.5">
+                  {(data.earnings_tone.latest_tone_100 ?? 0) > 0 ? '+' : ''}{data.earnings_tone.latest_tone_100}
+                  {data.earnings_tone.qoq_delta != null && (
+                    <span className="ml-1.5 text-[10px] font-normal text-[var(--ink-muted)]">
+                      QoQ {data.earnings_tone.qoq_delta > 0 ? '+' : ''}{data.earnings_tone.qoq_delta}
+                    </span>
+                  )}
+                </div>
+                <div className="text-[10px] text-[var(--ink-muted)] truncate">
+                  {data.earnings_tone.guidance_posture}
+                </div>
+              </button>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Dual Buy vs Sell Readiness Card */}
