@@ -31,6 +31,14 @@ from app.services.macro import MACRO_CACHE_KEY, get_macro_bundle
 from app.services.market_data import fetch_trending_tickers, search_tickers
 from app.services.politicians import fetch_recent_congress_trades
 from app.services.top_buys import get_top_buys, start_background_top_buys_scan
+from app.services.alerts import (
+    dispatch_webhook,
+    evaluate_user_alerts,
+    get_alert_settings,
+    init_alerts_db,
+    save_alert_settings,
+    start_background_alert_watchdog,
+)
 from app.services.portfolio import (
     add_watchlist_symbol,
     create_manual_account,
@@ -41,6 +49,7 @@ from app.services.portfolio import (
     get_user_watchlist,
     import_schwab_csv,
     init_portfolio_db,
+    invalidate_portfolio_cache,
     remove_watchlist_symbol,
     replace_user_watchlist,
     upsert_manual_position,
@@ -51,6 +60,7 @@ from app.services.schwab import (
     exchange_code_and_store,
     get_schwab_status,
     init_schwab_db,
+    sync_all_schwab_connections,
     sync_schwab_connection,
 )
 from app.services.wsp_finbert import (
@@ -70,8 +80,10 @@ async def lifespan(app: FastAPI):
     init_auth_db()
     init_portfolio_db()
     init_schwab_db()
+    init_alerts_db()
     start_background_top_buys_scan(force=False)
     start_background_wsp_warmup()
+    start_background_alert_watchdog()
     yield
 
 
@@ -359,8 +371,8 @@ def auth_logout(request: Request, response: Response):
 # --- Private Portfolio Endpoints (Strictly Authenticated & Per-User Isolated) ---
 
 @app.get("/api/portfolio")
-def portfolio_dashboard(user: dict = Depends(require_user)):
-    return get_portfolio_dashboard(user["id"], analyze_ticker)
+def portfolio_dashboard(refresh: int = Query(0, ge=0, le=1), user: dict = Depends(require_user)):
+    return get_portfolio_dashboard(user["id"], analyze_ticker, force_refresh=bool(refresh))
 
 
 @app.get("/api/portfolio/position/{symbol}")
@@ -380,7 +392,9 @@ async def portfolio_import_csv(
         raise HTTPException(status_code=400, detail="CSV file too large (max 5MB).")
     try:
         text = raw.decode("utf-8-sig", errors="replace")
-        return import_schwab_csv(user["id"], text, account_name, owner_label)
+        res = import_schwab_csv(user["id"], text, account_name, owner_label)
+        invalidate_portfolio_cache(user["id"])
+        return res
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
@@ -394,6 +408,7 @@ def portfolio_create_account(body: ManualAccountBody, user: dict = Depends(requi
 @app.delete("/api/portfolio/accounts/{account_id}")
 def portfolio_delete_account(account_id: int, user: dict = Depends(require_user)):
     delete_account(user["id"], account_id)
+    invalidate_portfolio_cache(user["id"])
     return {"ok": True}
 
 
@@ -477,15 +492,72 @@ def schwab_callback(code: str = Query(...), state: str = Query(...)):
         return RedirectResponse(url=f"/?tab=portfolio&schwab=error")
 
 
+@app.post("/api/schwab/sync-all")
+def schwab_sync_all(user: dict = Depends(require_user)):
+    res = sync_all_schwab_connections(user["id"])
+    invalidate_portfolio_cache(user["id"])
+    return res
+
+
 @app.post("/api/schwab/sync/{conn_id}")
 def schwab_sync(conn_id: int, user: dict = Depends(require_user)):
     try:
-        return sync_schwab_connection(user["id"], conn_id)
+        res = sync_schwab_connection(user["id"], conn_id)
+        invalidate_portfolio_cache(user["id"])
+        return res
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     except Exception as exc:
         logger.exception("Schwab sync failed")
         raise HTTPException(status_code=502, detail=f"Schwab sync failed: {exc}")
+
+
+# --- Automated Portfolio Alerts & Watchdog Endpoints ---
+
+class AlertSettingsBody(BaseModel):
+    sell_threshold: int = 62
+    buy_threshold: int = 68
+    earnings_days: int = 14
+    schwab_reauth_days: float = 2.0
+    tax_rate_pct: float = 24.0
+    webhook_url: str = ""
+    enabled: bool = True
+
+
+@app.get("/api/alerts/settings")
+def alerts_get_settings(user: dict = Depends(require_user)):
+    return get_alert_settings(user["id"])
+
+
+@app.post("/api/alerts/settings")
+def alerts_save_settings(body: AlertSettingsBody, user: dict = Depends(require_user)):
+    try:
+        res = save_alert_settings(user["id"], body.model_dump())
+        invalidate_portfolio_cache(user["id"])
+        return res
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/alerts")
+def alerts_list(user: dict = Depends(require_user)):
+    pf = get_portfolio_dashboard(user["id"], analyze_ticker)
+    return {
+        "alerts": pf.get("alerts", []),
+        "settings": get_alert_settings(user["id"]),
+    }
+
+
+@app.post("/api/alerts/test-webhook")
+def alerts_test_webhook(body: AlertSettingsBody, user: dict = Depends(require_user)):
+    res = dispatch_webhook(
+        body.webhook_url,
+        "Fulcrum Alert Test",
+        ["Your webhook integration is live and ready for Trim / Earnings / Schwab 7-day reminders."],
+    )
+    if not res.get("ok"):
+        raise HTTPException(status_code=400, detail=res.get("error") or "Webhook delivery failed.")
+    return res
 
 
 @app.delete("/api/schwab/connections/{conn_id}")

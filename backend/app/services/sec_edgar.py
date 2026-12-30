@@ -719,9 +719,101 @@ def _extract_filing_diff(cik: str, recent: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _extract_earnings_8k_releases(cik: str, recent: dict[str, Any]) -> dict[str, Any]:
+    """Fetch up to 2 recent SEC 8-K Item 2.02 earnings press releases (Exhibit 99.1) for management & guidance tone."""
+    forms = recent.get("form", [])
+    items_list = recent.get("items", [])
+    accs = recent.get("accessionNumber", [])
+    dates = recent.get("filingDate", [])
+    idxs = []
+    for i, f in enumerate(forms):
+        if f != "8-K":
+            continue
+        it = items_list[i] if i < len(items_list) else []
+        if isinstance(it, str):
+            has_202 = "2.02" in it
+        else:
+            has_202 = any("2.02" in str(x) for x in (it or []))
+        if has_202:
+            idxs.append(i)
+        if len(idxs) >= 2:
+            break
+    if not idxs:
+        return {"available": False}
+
+    def _parse_release(i: int) -> dict[str, Any] | None:
+        acc_nodash = accs[i].replace("-", "")
+        fdate = dates[i]
+        idx_url = f"https://www.sec.gov/Archives/edgar/data/{int(cik)}/{acc_nodash}/index.json"
+        try:
+            with httpx.Client(timeout=10.0, headers=_sec_headers()) as client:
+                ir = client.get(idx_url)
+                if ir.status_code != 200:
+                    return None
+                files = (ir.json().get("directory") or {}).get("item") or []
+                ex_name = None
+                for fn_obj in files:
+                    nm = str(fn_obj.get("name") or "")
+                    nl = nm.lower()
+                    if ("99" in nl) and nl.endswith((".htm", ".html")) and "index" not in nl:
+                        ex_name = nm
+                        if "99-1" in nl or "991" in nl or "99.1" in nl:
+                            break
+                if not ex_name:
+                    return None
+                ex_url = f"https://www.sec.gov/Archives/edgar/data/{int(cik)}/{acc_nodash}/{ex_name}"
+                er = client.get(ex_url)
+                if er.status_code != 200:
+                    return None
+                raw = er.text[:650_000]
+            cleaned = re.sub(r"<(script|style)[^>]*>.*?</\1>", " ", raw, flags=re.I | re.S)
+            txt = " ".join(html.unescape(re.sub(r"<[^>]+>", " ", cleaned)).split())
+            sents = [s.strip() for s in re.split(r"(?<=[.!?]) +", txt) if 55 <= len(s.strip()) <= 360]
+
+            quote_re = re.compile(r'["“]|chief executive|chief financial|\bceo\b|\bcfo\b|said |commented', re.I)
+            guid_re = re.compile(r"guidance|outlook|for the (?:fourth|third|second|first|full) |next quarter|fiscal 202|we expect|anticipate|sees revenue|operating margin", re.I)
+
+            quotes = []
+            guidance = []
+            seen = set()
+            for s in sents:
+                fp = s[:70].lower()
+                if fp in seen:
+                    continue
+                if quote_re.search(s) and len(quotes) < 4:
+                    seen.add(fp)
+                    quotes.append(s)
+                elif guid_re.search(s) and len(guidance) < 4:
+                    seen.add(fp)
+                    guidance.append(s)
+                if len(quotes) >= 4 and len(guidance) >= 4:
+                    break
+            return {"date": fdate, "url": ex_url, "quotes": quotes, "guidance": guidance}
+        except Exception as exc:
+            logger.warning("8-K 2.02 parse failed for CIK %s: %s", cik, exc)
+            return None
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        parsed = [p for p in pool.map(_parse_release, idxs) if p and (p["quotes"] or p["guidance"])]
+    if not parsed:
+        return {"available": False}
+    latest = parsed[0]
+    prior = parsed[1] if len(parsed) > 1 else None
+    return {
+        "available": True,
+        "latest_date": latest["date"],
+        "latest_url": latest["url"],
+        "latest_quotes": latest["quotes"],
+        "latest_guidance": latest["guidance"],
+        "prior_date": prior["date"] if prior else None,
+        "prior_quotes": prior["quotes"] if prior else [],
+        "prior_guidance": prior["guidance"] if prior else [],
+    }
+
+
 def fetch_sec_financials(ticker: str, force_refresh: bool = False) -> dict[str, Any] | None:
     sym = ticker.upper().strip()
-    cache_key = f"sec_data_v4_{sym}"
+    cache_key = f"sec_data_v5_{sym}"
     cache = get_cache()
     if not force_refresh:
         cached = cache.get(cache_key)
@@ -1020,9 +1112,10 @@ def fetch_sec_financials(ticker: str, force_refresh: bool = False) -> dict[str, 
     # Point-in-time filing snapshots for look-ahead-free backtest
     pit_filings = _build_point_in_time_filings(us_gaap)
 
-    # Fetch 10-Q/10-K verbatim excerpts, QoQ redline diff & Form 4 open-market insider trades
+    # Fetch 10-Q/10-K verbatim excerpts, QoQ redline diff, 8-K 2.02 earnings releases & Form 4 insider trades
     excerpts = _extract_filing_excerpts(cik, recent) if forms else {"available": False}
     filing_diff = _extract_filing_diff(cik, recent) if forms else {"available": False}
+    earnings_8k = _extract_earnings_8k_releases(cik, recent) if forms else {"available": False}
     insiders = _extract_insider_trading(cik, recent) if forms else {"available": False, "signal": "neutral", "transactions": []}
 
     result = sanitize_json(
@@ -1037,6 +1130,7 @@ def fetch_sec_financials(ticker: str, force_refresh: bool = False) -> dict[str, 
             "follow_the_money": follow_money,
             "filing_excerpts": excerpts,
             "filing_diff": filing_diff,
+            "earnings_8k_releases": earnings_8k,
             "insiders": insiders,
             "earnings_8k_dates": sorted(set(earnings_8k_dates), reverse=True)[:28],
             "recent_filings": recent_filings,

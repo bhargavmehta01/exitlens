@@ -4,7 +4,7 @@ import { CalendarDays, Gauge, ShieldAlert, TrendingUp } from 'lucide-react';
 import type { AnalysisResponse } from '../types';
 import { EChartBox } from './EChartBox';
 import { InfoTip } from './InfoTip';
-import { fmtPct, fmtPrice } from '../utils/format';
+import { clsTone, fmtPct, fmtPrice } from '../utils/format';
 
 interface Props {
   data: AnalysisResponse;
@@ -229,6 +229,123 @@ export const RiskAnalyticsSection: React.FC<Props> = ({ data, dark, onAskMetric 
           </div>
         </div>
       )}
+
+      {/* 30-Day Direction Probability (TabPFN v2.5 + Calibrated Multi-Modal Ensemble) */}
+      {data.direction_30d?.available && (() => {
+        const d30 = data.direction_30d!;
+        const pUp = d30.prob_up_30d_pct ?? 50;
+        const lo = d30.prob_low_pct ?? Math.max(10, pUp - 10);
+        const hi = d30.prob_high_pct ?? Math.min(90, pUp + 10);
+        const tier = d30.conviction_tier || 'Coin Flip / No Edge';
+        const tierCls = tier.includes('High Bullish')
+          ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/35'
+          : tier.includes('Moderate Bullish')
+          ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-500/25'
+          : tier.includes('High Bearish')
+          ? 'bg-rose-500/15 text-rose-700 dark:text-rose-300 border-rose-500/35'
+          : tier.includes('Moderate Bearish')
+          ? 'bg-rose-500/10 text-rose-700 dark:text-rose-300 border-rose-500/25'
+          : 'bg-amber-500/12 text-amber-800 dark:text-amber-200 border-amber-500/30';
+        return (
+          <div className="card-surface p-5 sm:p-6 space-y-4 border-l-4 border-l-sky-500">
+            <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-2">
+              <div>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <TrendingUp className="w-4 h-4 text-sky-500" />
+                  <h3 className="font-serif-display text-2xl text-[var(--ink-primary)]">
+                    30-Day Direction Probability (Up vs. Down)
+                    <InfoTip id="direction_30d_tabpfn" symbol={data.symbol} onAsk={onAskMetric} />
+                  </h3>
+                  {d30.tabpfn_active && (
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-sky-500/15 text-sky-700 dark:text-sky-300 border border-sky-500/30">
+                      TabPFN v2.5 Active
+                    </span>
+                  )}
+                </div>
+                <p className="text-xs text-[var(--ink-muted)] mt-0.5">
+                  {d30.engine_used} · {d30.feature_count} lagged features · 21D purged embargo gap
+                </p>
+              </div>
+              <span className={`px-3 py-1 rounded-full text-xs font-semibold border self-start ${tierCls}`}>
+                {tier}
+              </span>
+            </div>
+
+            {/* Visual Probability Gauge with 90% Interval */}
+            <div className="space-y-1.5">
+              <div className="flex justify-between text-xs font-mono-num">
+                <span className="text-rose-600 dark:text-rose-400 font-semibold">Down 30D: {d30.prob_down_30d_pct}%</span>
+                <span className="text-[var(--ink-primary)] font-bold text-sm">
+                  P(Up 30D): {pUp}% <span className="text-[11px] font-normal text-[var(--ink-muted)]">(90% CI: {lo}%–{hi}%)</span>
+                </span>
+                <span className="text-emerald-600 dark:text-emerald-400 font-semibold">Base Rate: {d30.historical_base_rate_pct}%</span>
+              </div>
+              <div className="relative h-4 rounded-full bg-rose-500/25 overflow-hidden border border-[var(--border-subtle)]">
+                <div className="h-full bg-emerald-500/75 transition-all" style={{ width: `${pUp}%` }} />
+                <div className="absolute top-0 bottom-0 bg-white/30 border-x border-white/70" style={{ left: `${lo}%`, width: `${Math.max(2, hi - lo)}%` }} />
+                <div className="absolute top-0 bottom-0 w-0.5 bg-slate-900 dark:bg-white" style={{ left: '50%' }} title="50% Coin Flip Line" />
+              </div>
+              <div className="text-[11px] font-mono-num text-[var(--ink-muted)] flex flex-wrap gap-x-4 gap-y-1">
+                <span>Model Base: <strong>{d30.base_prob_up_30d_pct}%</strong></span>
+                <span>Catalyst Overlay: <strong className={clsTone(d30.catalyst_delta_pct ?? 0)}>{(d30.catalyst_delta_pct ?? 0) >= 0 ? '+' : ''}{d30.catalyst_delta_pct}%</strong></span>
+                {d30.model_breakdown && (
+                  <span>
+                    Models → {d30.model_breakdown.tabpfn_pct != null ? `TabPFN ${d30.model_breakdown.tabpfn_pct}% · ` : ''}
+                    LR {d30.model_breakdown.logreg_pct}% · HGB {d30.model_breakdown.histgb_pct}% · ET {d30.model_breakdown.extratrees_pct}%
+                  </span>
+                )}
+              </div>
+            </div>
+
+            {/* Honest Out-of-Sample Calibration Scorecard */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
+              <div className="subtle-surface p-2.5">
+                <div className="text-[10px] uppercase tracking-wider text-[var(--ink-muted)] inline-flex items-center">
+                  Brier Skill <InfoTip id="brier_skill_score" symbol={data.symbol} onAsk={onAskMetric} />
+                </div>
+                <div className={`font-mono-num text-base font-bold ${(d30.brier_skill_pct ?? 0) > 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'}`}>
+                  {(d30.brier_skill_pct ?? 0) > 0 ? '+' : ''}{d30.brier_skill_pct}%
+                </div>
+                <div className="text-[10px] text-[var(--ink-muted)] font-mono-num">Brier {d30.brier_score} vs {d30.brier_naive}</div>
+              </div>
+              <div className="subtle-surface p-2.5">
+                <div className="text-[10px] uppercase tracking-wider text-[var(--ink-muted)] inline-flex items-center">
+                  ROC-AUC <InfoTip id="brier_skill_score" symbol={data.symbol} onAsk={onAskMetric} />
+                </div>
+                <div className="font-mono-num text-base font-bold text-[var(--ink-primary)]">{d30.roc_auc}</div>
+                <div className="text-[10px] text-[var(--ink-muted)]">0.50 = random</div>
+              </div>
+              <div className="subtle-surface p-2.5">
+                <div className="text-[10px] uppercase tracking-wider text-[var(--ink-muted)]">OOS Accuracy</div>
+                <div className="font-mono-num text-base font-bold text-[var(--ink-primary)]">{d30.oos_accuracy_pct}%</div>
+                <div className="text-[10px] text-[var(--ink-muted)] font-mono-num">{d30.cal_samples} OOS days</div>
+              </div>
+              <div className="subtle-surface p-2.5">
+                <div className="text-[10px] uppercase tracking-wider text-[var(--ink-muted)]">High-Conf Hit Rate</div>
+                <div className="font-mono-num text-base font-bold text-[var(--ink-primary)]">
+                  {d30.high_conf_accuracy_pct != null ? `${d30.high_conf_accuracy_pct}%` : '—'}
+                </div>
+                <div className="text-[10px] text-[var(--ink-muted)] font-mono-num">{d30.high_conf_samples ?? 0} strong signals</div>
+              </div>
+            </div>
+
+            {/* Drivers & Catalyst Notes */}
+            <div className="flex flex-wrap gap-1.5 text-[10px]">
+              {(d30.top_drivers || []).map((dr, i) => (
+                <span key={i} className={`px-2 py-0.5 rounded-full border font-mono-num ${dr.direction === 'bullish' ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-500/25' : 'bg-rose-500/10 text-rose-700 dark:text-rose-300 border-rose-500/25'}`}>
+                  {dr.direction === 'bullish' ? '↑' : '↓'} {dr.feature} ({dr.impact_pct > 0 ? '+' : ''}{dr.impact_pct}%)
+                </span>
+              ))}
+              {(d30.catalyst_notes || []).map((cn, i) => (
+                <span key={`c-${i}`} className="px-2 py-0.5 rounded-full border bg-sky-500/10 text-sky-700 dark:text-sky-300 border-sky-500/25">
+                  {cn}
+                </span>
+              ))}
+            </div>
+            <p className="text-[10px] text-[var(--ink-muted)]">{d30.caveat}</p>
+          </div>
+        );
+      })()}
 
       {/* ML Conformal 60-Day Price Target (TabPFN / vegaml / Prophet inspired) */}
       {data.ml_forecast?.available && (() => {

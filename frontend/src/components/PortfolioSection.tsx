@@ -1,16 +1,20 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type * as echarts from 'echarts';
-import { AlertTriangle, CheckCircle2, Link2, RefreshCw, ShieldCheck, Trash2, Upload } from 'lucide-react';
+import { AlertTriangle, Bell, CheckCircle2, Link2, RefreshCw, ShieldAlert, ShieldCheck, Trash2, Upload } from 'lucide-react';
 import {
   deletePortfolioAccount,
   deleteSchwabConnection,
+  fetchAlertSettings,
   fetchPortfolio,
   fetchSchwabStatus,
   importSchwabCsv,
+  saveAlertSettings,
+  sendTestWebhook,
   startSchwabConnect,
+  syncAllSchwab,
   syncSchwabConnection,
 } from '../api';
-import type { PortfolioDashboard, SchwabStatus } from '../types';
+import type { AlertSettings, PortfolioDashboard, SchwabStatus } from '../types';
 import { EChartBox } from './EChartBox';
 import { InfoTip } from './InfoTip';
 import { FilterPills, SortableTh, sortRows, TableSearchInput, toggleSort, type SortState } from './TableControls';
@@ -44,6 +48,17 @@ export const PortfolioSection: React.FC<Props> = ({ dark, onSelectSymbol, onAskM
   const [acctName, setAcctName] = useState('Schwab Positions');
   const [schwabLabel, setSchwabLabel] = useState('Bhargav Schwab');
   const [schwabOwner, setSchwabOwner] = useState('Mine');
+  const [syncingAll, setSyncingAll] = useState(false);
+  const [showAlertCfg, setShowAlertCfg] = useState(false);
+  const [alertCfg, setAlertCfg] = useState<AlertSettings>({
+    sell_threshold: 62,
+    buy_threshold: 68,
+    earnings_days: 14,
+    schwab_reauth_days: 2,
+    tax_rate_pct: 24,
+    webhook_url: '',
+    enabled: true,
+  });
   const fileRef = useRef<HTMLInputElement | null>(null);
 
   // Holdings table filter & sort state
@@ -128,16 +143,38 @@ export const PortfolioSection: React.FC<Props> = ({ dark, onSelectSymbol, onAskM
   const textColor = dark ? '#94a3b8' : '#64748b';
   const gridColor = dark ? 'rgba(148,163,184,0.12)' : 'rgba(30,41,59,0.08)';
 
-  const reload = async () => {
+  const reload = async (forceRefresh = false) => {
     setLoading(true);
     try {
-      const [p, s] = await Promise.all([fetchPortfolio(), fetchSchwabStatus()]);
+      const [p, s, aCfg] = await Promise.all([
+        fetchPortfolio(forceRefresh),
+        fetchSchwabStatus(),
+        fetchAlertSettings().catch(() => null),
+      ]);
       setPf(p);
       setSchwab(s);
+      if (aCfg) setAlertCfg(aCfg);
     } catch (e) {
       setErr(e instanceof Error ? e.message : 'Failed to load portfolio.');
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleSyncAll = async () => {
+    setSyncingAll(true);
+    setMsg(null); setErr(null);
+    try {
+      const r = await syncAllSchwab();
+      if (r.errors.length > 0) {
+        setErr(r.errors.map((x) => `${x.label}: ${x.error}`).join(' · '));
+      }
+      setMsg(`Synced ${r.synced.length} Schwab login(s). Refreshing holdings & real-time quotes…`);
+      await reload(true);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Sync all failed.');
+    } finally {
+      setSyncingAll(false);
     }
   };
 
@@ -224,9 +261,21 @@ export const PortfolioSection: React.FC<Props> = ({ dark, onSelectSymbol, onAskM
             My Household Portfolio (Schwab 3-Account Hub)
           </h2>
         </div>
-        <button onClick={reload} className="px-3 py-1.5 rounded-lg text-xs border border-[var(--border-subtle)] bg-[var(--bg-card)] inline-flex items-center gap-1.5 cursor-pointer self-start">
-          <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} /> Refresh
-        </button>
+        <div className="flex items-center gap-2 flex-wrap self-start">
+          {pf?.quote_source === 'schwab_realtime' && (
+            <span className="px-2.5 py-1 rounded-full text-[10px] font-semibold bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30">
+              ● Live Schwab Quotes ({pf.realtime_quote_count})
+            </span>
+          )}
+          {(schwab?.connections || []).length > 0 && (
+            <button onClick={handleSyncAll} disabled={syncingAll} className="px-3 py-1.5 rounded-lg text-xs border border-emerald-500/40 bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-60 inline-flex items-center gap-1.5 cursor-pointer">
+              <RefreshCw className={`w-3.5 h-3.5 ${syncingAll ? 'animate-spin' : ''}`} /> {syncingAll ? 'Syncing…' : 'Sync All Schwab'}
+            </button>
+          )}
+          <button onClick={() => reload(true)} className="px-3 py-1.5 rounded-lg text-xs border border-[var(--border-subtle)] bg-[var(--bg-card)] inline-flex items-center gap-1.5 cursor-pointer">
+            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} /> Refresh
+          </button>
+        </div>
       </div>
 
       {msg && <div className="rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-4 py-2.5 text-xs text-emerald-800 dark:text-emerald-200 flex items-center gap-2"><CheckCircle2 className="w-4 h-4" />{msg}</div>}
@@ -363,7 +412,7 @@ export const PortfolioSection: React.FC<Props> = ({ dark, onSelectSymbol, onAskM
                       >
                         Reconnect
                       </button>
-                      <button onClick={async () => { await deleteSchwabConnection(c.id); reload(); }} className="p-1 text-rose-500 cursor-pointer"><Trash2 className="w-3.5 h-3.5" /></button>
+                      <button onClick={async () => { await deleteSchwabConnection(c.id); reload(true); }} className="p-1 text-rose-500 cursor-pointer"><Trash2 className="w-3.5 h-3.5" /></button>
                     </div>
                   </div>
                 );
@@ -382,7 +431,7 @@ export const PortfolioSection: React.FC<Props> = ({ dark, onSelectSymbol, onAskM
                 <div className="font-semibold text-[var(--ink-primary)]">{a.account_name} <span className="text-[var(--accent-gold)]">· {a.owner_label}</span></div>
                 <div className="text-[10px] font-mono-num text-[var(--ink-muted)]">Cash: {fmtMoney(a.cash_balance)} · {a.provider}</div>
               </div>
-              <button onClick={async () => { await deletePortfolioAccount(a.id); reload(); }} className="text-[var(--ink-muted)] hover:text-rose-500 cursor-pointer" title="Remove account">
+              <button onClick={async () => { await deletePortfolioAccount(a.id); reload(true); }} className="text-[var(--ink-muted)] hover:text-rose-500 cursor-pointer" title="Remove account">
                 <Trash2 className="w-3.5 h-3.5" />
               </button>
             </div>
@@ -552,6 +601,205 @@ export const PortfolioSection: React.FC<Props> = ({ dark, onSelectSymbol, onAskM
                 </>
               ) : (
                 <div className="text-xs text-[var(--ink-muted)] py-10">Add at least 2 equity holdings to run risk &amp; correlation optimization.</div>
+              )}
+            </div>
+          </div>
+
+          {/* Fama-French 5-Factor + Momentum Attribution */}
+          {pf?.factors?.available && (
+            <div className="card-surface p-5 sm:p-6 space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                <div>
+                  <h3 className="font-serif-display text-2xl text-[var(--ink-primary)]">
+                    Fama-French 5-Factor + Momentum Attribution
+                    <InfoTip id="ff5_attribution" onAsk={onAskMetric} />
+                  </h3>
+                  <p className="text-xs text-[var(--ink-muted)]">
+                    {pf.factors.data_source} · {pf.factors.n_days} trading days ({pf.factors.date_range})
+                  </p>
+                </div>
+                <div className="flex items-center gap-3 font-mono-num text-xs">
+                  <span className="inline-flex items-center">
+                    Ann. Alpha: <strong className={`ml-1 ${clsTone(pf.factors.ann_alpha_pct ?? 0)}`}>{(pf.factors.ann_alpha_pct ?? 0) > 0 ? '+' : ''}{pf.factors.ann_alpha_pct}%</strong>
+                    <InfoTip id="ff5_alpha" onAsk={onAskMetric} />
+                  </span>
+                  <span>R²: <strong>{Math.round((pf.factors.r_squared ?? 0) * 100)}%</strong></span>
+                  {pf.factors.gold_corr != null && (
+                    <span>GLD r: <strong>{pf.factors.gold_corr}</strong></span>
+                  )}
+                </div>
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 text-xs">
+                {(pf.factors.factors || []).map((f) => (
+                  <div key={f.key} className={`subtle-surface p-3 border ${f.significant ? 'border-amber-500/35' : 'border-transparent'}`} title={f.interpretation}>
+                    <div className="text-[10px] uppercase tracking-wider text-[var(--ink-muted)]">{f.key}</div>
+                    <div className={`font-mono-num text-lg font-bold mt-0.5 ${f.beta >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>
+                      {f.beta > 0 ? '+' : ''}{f.beta.toFixed(2)}
+                    </div>
+                    <div className="text-[10px] font-mono-num text-[var(--ink-muted)]">t={f.t_stat} {f.significant ? '★' : ''}</div>
+                  </div>
+                ))}
+              </div>
+              {(pf.factors.crowding_warnings || []).length > 0 && (
+                <div className="subtle-surface p-3 text-[11px] space-y-1 border-l-4 border-l-amber-500">
+                  <div className="font-semibold text-amber-700 dark:text-amber-300">Hidden Factor Crowding Warnings</div>
+                  {pf.factors.crowding_warnings!.map((w, i) => (
+                    <div key={i} className="text-[var(--ink-muted)]">• {w}</div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Automated Alerts & Watchdog + Tax-Loss / Cross-Account Wash-Sale Guard */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+            {/* Alerts & Webhook Watchdog */}
+            <div className="lg:col-span-6 card-surface p-5 sm:p-6 space-y-3">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div className="flex items-center gap-2">
+                  <Bell className="w-4 h-4 text-[var(--accent-gold)]" />
+                  <h3 className="font-serif-display text-2xl text-[var(--ink-primary)]">
+                    Alerts &amp; Watchdog ({(pf?.alerts || []).length})
+                    <InfoTip id="alerts_watchdog" onAsk={onAskMetric} />
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowAlertCfg((v) => !v)}
+                  className="px-2.5 py-1 rounded-lg text-[11px] border border-[var(--border-subtle)] bg-[var(--bg-subtle)] cursor-pointer"
+                >
+                  {showAlertCfg ? 'Hide Settings' : 'Configure Webhook'}
+                </button>
+              </div>
+
+              {showAlertCfg && (
+                <div className="subtle-surface p-3.5 space-y-2.5 text-xs">
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                    <label className="space-y-0.5"><span className="text-[10px] text-[var(--ink-muted)]">Sell ≥</span><input type="number" value={alertCfg.sell_threshold} onChange={(e) => setAlertCfg({ ...alertCfg, sell_threshold: Number(e.target.value) })} className="w-full px-2 py-1 rounded bg-[var(--bg-card)] border border-[var(--border-subtle)] font-mono-num" /></label>
+                    <label className="space-y-0.5"><span className="text-[10px] text-[var(--ink-muted)]">Buy ≥</span><input type="number" value={alertCfg.buy_threshold} onChange={(e) => setAlertCfg({ ...alertCfg, buy_threshold: Number(e.target.value) })} className="w-full px-2 py-1 rounded bg-[var(--bg-card)] border border-[var(--border-subtle)] font-mono-num" /></label>
+                    <label className="space-y-0.5"><span className="text-[10px] text-[var(--ink-muted)]">Earnings ≤d</span><input type="number" value={alertCfg.earnings_days} onChange={(e) => setAlertCfg({ ...alertCfg, earnings_days: Number(e.target.value) })} className="w-full px-2 py-1 rounded bg-[var(--bg-card)] border border-[var(--border-subtle)] font-mono-num" /></label>
+                    <label className="space-y-0.5"><span className="text-[10px] text-[var(--ink-muted)]">Tax Rate %</span><input type="number" value={alertCfg.tax_rate_pct} onChange={(e) => setAlertCfg({ ...alertCfg, tax_rate_pct: Number(e.target.value) })} className="w-full px-2 py-1 rounded bg-[var(--bg-card)] border border-[var(--border-subtle)] font-mono-num" /></label>
+                  </div>
+                  <input
+                    type="url"
+                    value={alertCfg.webhook_url}
+                    onChange={(e) => setAlertCfg({ ...alertCfg, webhook_url: e.target.value })}
+                    placeholder="Discord, Slack, or https://ntfy.sh/your-topic webhook URL"
+                    className="w-full px-2.5 py-1.5 rounded bg-[var(--bg-card)] border border-[var(--border-subtle)] text-[var(--ink-primary)]"
+                  />
+                  <div className="flex gap-2 flex-wrap">
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        setMsg(null); setErr(null);
+                        try {
+                          const saved = await saveAlertSettings(alertCfg);
+                          setAlertCfg(saved);
+                          setMsg('Alert thresholds & webhook saved.');
+                          await reload(true);
+                        } catch (e) { setErr(e instanceof Error ? e.message : 'Save failed.'); }
+                      }}
+                      className="px-3 py-1.5 rounded-lg bg-slate-900 text-amber-100 text-[11px] font-semibold cursor-pointer"
+                    >
+                      Save Settings
+                    </button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        setMsg(null); setErr(null);
+                        try {
+                          await sendTestWebhook(alertCfg);
+                          setMsg('Test alert sent to your webhook!');
+                        } catch (e) { setErr(e instanceof Error ? e.message : 'Test webhook failed.'); }
+                      }}
+                      className="px-3 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-card)] text-[11px] cursor-pointer"
+                    >
+                      Send Test Alert
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {(pf?.alerts || []).length === 0 ? (
+                <div className="text-xs text-[var(--ink-muted)] py-4">All clear — no holdings currently trigger your thresholds.</div>
+              ) : (
+                <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
+                  {pf!.alerts!.map((a) => (
+                    <div key={a.key} className={`subtle-surface px-3 py-2 text-xs border-l-4 ${a.severity === 'high' ? 'border-l-rose-500' : a.severity === 'medium' ? 'border-l-amber-500' : 'border-l-emerald-500'}`}>
+                      <div className="flex items-center justify-between gap-2">
+                        <strong className="text-[var(--ink-primary)]">{a.symbol ? <button onClick={() => onSelectSymbol(a.symbol!)} className="hover:text-[var(--accent-gold)] cursor-pointer">{a.title}</button> : a.title}</strong>
+                        <span className="text-[9px] uppercase font-mono-num text-[var(--ink-muted)]">{a.category}</span>
+                      </div>
+                      <div className="text-[11px] text-[var(--ink-muted)] mt-0.5">{a.detail}</div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Tax-Loss Harvesting & Cross-Account Wash-Sale Guard */}
+            <div className="lg:col-span-6 card-surface p-5 sm:p-6 space-y-3">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div className="flex items-center gap-2">
+                  <ShieldAlert className="w-4 h-4 text-amber-500" />
+                  <h3 className="font-serif-display text-2xl text-[var(--ink-primary)]">
+                    Tax-Loss &amp; Wash-Sale Guard
+                    <InfoTip id="tax_wash_sale" onAsk={onAskMetric} />
+                  </h3>
+                </div>
+                {pf?.tax_guard && (
+                  <span className="text-[11px] font-mono-num text-[var(--ink-muted)]">
+                    Harvestable: <strong className="text-rose-600 dark:text-rose-400">{fmtMoney(-pf.tax_guard.total_harvestable_loss)}</strong> (~{fmtMoney(pf.tax_guard.est_total_tax_offset)} tax offset)
+                  </span>
+                )}
+              </div>
+
+              {pf?.tax_guard && (
+                <div className="space-y-3 text-xs">
+                  {pf.tax_guard.wash_sale_hazards.length > 0 && (
+                    <div className="space-y-1.5">
+                      <div className="text-[10px] uppercase tracking-wider font-semibold text-amber-700 dark:text-amber-300">
+                        Cross-Account Wash-Sale Overlaps ({pf.tax_guard.wash_sale_hazards.length})
+                      </div>
+                      {pf.tax_guard.wash_sale_hazards.map((wz) => (
+                        <div key={wz.symbol} className={`subtle-surface px-3 py-2 border-l-4 ${wz.severity === 'high' ? 'border-l-rose-500' : 'border-l-amber-500'}`}>
+                          <div className="flex items-center justify-between gap-2">
+                            <button onClick={() => onSelectSymbol(wz.symbol)} className="font-mono-num font-bold text-[var(--ink-primary)] hover:text-[var(--accent-gold)] cursor-pointer">{wz.symbol}</button>
+                            <span className="text-[10px] font-semibold uppercase text-rose-600 dark:text-rose-400">{wz.severity}</span>
+                          </div>
+                          <div className="text-[10px] text-[var(--ink-muted)]">{wz.reason}</div>
+                          <div className="text-[10px] text-[var(--ink-muted)] truncate">{wz.accounts.join(' · ')}</div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {pf.tax_guard.harvest_candidates.length > 0 ? (
+                    <div className="space-y-1.5">
+                      <div className="text-[10px] uppercase tracking-wider font-semibold text-[var(--ink-muted)]">
+                        Unrealized Loss Lots (est. @ {pf.tax_guard.tax_rate_pct}% tax rate)
+                      </div>
+                      <div className="max-h-40 overflow-y-auto space-y-1 pr-1">
+                        {pf.tax_guard.harvest_candidates.slice(0, 8).map((hc, idx) => (
+                          <div key={`${hc.symbol}-${idx}`} className="subtle-surface px-3 py-1.5 flex items-center justify-between gap-2">
+                            <div>
+                              <span className="font-mono-num font-bold text-[var(--ink-primary)]">{hc.symbol}</span>
+                              <span className="ml-1.5 text-[10px] text-[var(--ink-muted)]">{hc.account_name}</span>
+                              {hc.wash_sale_risk && <span className="ml-1.5 px-1.5 py-0.5 rounded text-[9px] bg-amber-500/20 text-amber-800 dark:text-amber-200">Wash Risk</span>}
+                            </div>
+                            <div className="font-mono-num text-right">
+                              <span className="text-rose-600 dark:text-rose-400 font-semibold">{fmtMoney(hc.unrealized_loss)}</span>
+                              <span className="ml-1.5 text-[10px] text-emerald-600 dark:text-emerald-400">+{fmtMoney(hc.est_tax_offset)}</span>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="text-xs text-[var(--ink-muted)]">No unrealized loss lots ≥ $50 detected.</div>
+                  )}
+                  <div className="text-[10px] text-[var(--ink-muted)]">{pf.tax_guard.note}</div>
+                </div>
               )}
             </div>
           </div>

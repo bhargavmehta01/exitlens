@@ -236,6 +236,99 @@ export const EarningsBacklogSection: React.FC<Props> = ({ data, dark, onAskMetri
         </div>
       </div>
 
+      {/* Row 1.5: Options Implied Move & Skew + SEC 8-K Earnings Release Management Tone */}
+      {(data.options_flow?.available || data.earnings_tone?.available) && (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+          {data.options_flow?.available && (() => {
+            const opt = data.options_flow!;
+            return (
+              <div className="card-surface p-5 sm:p-6 space-y-3">
+                <div className="flex items-start justify-between gap-2 flex-wrap">
+                  <div>
+                    <h3 className="font-serif-display text-2xl text-[var(--ink-primary)]">
+                      Options Implied Move &amp; Skew
+                      <InfoTip id="options_implied_move" symbol={data.symbol} onAsk={onAskMetric} />
+                    </h3>
+                    <p className="text-xs text-[var(--ink-muted)]">
+                      {opt.expiration} ({opt.dte} DTE{opt.is_earnings_expiration ? ' · Earnings Exp.' : ''}) · ATM ${opt.atm_strike} Straddle ${opt.atm_straddle}
+                    </p>
+                  </div>
+                  <span className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border ${
+                    (opt.iv_hv_ratio ?? 1) >= 1.3
+                      ? 'bg-amber-500/12 text-amber-800 dark:text-amber-200 border-amber-500/30'
+                      : (opt.iv_hv_ratio ?? 1) <= 0.85
+                      ? 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 border-emerald-500/30'
+                      : 'bg-[var(--bg-subtle)] text-[var(--ink-primary)] border-[var(--border-subtle)]'
+                  }`}>
+                    {opt.iv_regime}
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs font-mono-num">
+                  <Pill label="Implied Move" tip="options_implied_move" symbol={data.symbol} onAsk={onAskMetric} value={`±${opt.implied_move_pct}%`} sub={`$${opt.expected_low}–$${opt.expected_high}`} />
+                  <Pill label="ATM IV / HV" tip="options_iv_hv" symbol={data.symbol} onAsk={onAskMetric} value={opt.atm_iv_pct != null ? `${opt.atm_iv_pct}%` : '—'} sub={opt.iv_hv_ratio != null ? `${opt.iv_hv_ratio.toFixed(2)}× vs ${opt.hv30_pct}% HV` : '—'} />
+                  <Pill label="P/C OI · Skew" tip="options_pc_skew" symbol={data.symbol} onAsk={onAskMetric} value={opt.put_call_oi_ratio != null ? `${opt.put_call_oi_ratio.toFixed(2)}×` : '—'} sub={opt.skew_25d_pct != null ? `Skew ${opt.skew_25d_pct > 0 ? '+' : ''}${opt.skew_25d_pct}pp` : '—'} />
+                  <Pill label="Max Pain" tip="options_implied_move" symbol={data.symbol} onAsk={onAskMetric} value={opt.max_pain_strike != null ? `$${opt.max_pain_strike}` : '—'} sub={`P/C Vol ${opt.put_call_vol_ratio ?? '—'}×`} />
+                </div>
+                <p className="text-xs text-[var(--ink-muted)] subtle-surface px-3 py-2">{opt.signal_summary}</p>
+              </div>
+            );
+          })()}
+
+          {data.earnings_tone?.available && (() => {
+            const et = data.earnings_tone!;
+            return (
+              <div className="card-surface p-5 sm:p-6 space-y-3">
+                <div className="flex items-start justify-between gap-2 flex-wrap">
+                  <div>
+                    <h3 className="font-serif-display text-2xl text-[var(--ink-primary)]">
+                      8-K Earnings Release &amp; Guidance Tone
+                      <InfoTip id="sec_8k_tone" symbol={data.symbol} onAsk={onAskMetric} />
+                    </h3>
+                    <p className="text-xs text-[var(--ink-muted)]">
+                      {et.latest_date}{et.prior_date ? ` vs ${et.prior_date}` : ''} · {et.engine === 'finbert_wsp' ? 'FinBERT WSP' : 'Lexicon Fallback'}
+                      {et.latest_url && (
+                        <> · <a href={et.latest_url} target="_blank" rel="noreferrer" className="text-[var(--accent-gold)] hover:underline">Exhibit 99.1 ↗</a></>
+                      )}
+                    </p>
+                  </div>
+                  <span className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border ${
+                    (et.latest_tone_100 ?? 0) >= 25
+                      ? 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 border-emerald-500/30'
+                      : (et.latest_tone_100 ?? 0) < 0
+                      ? 'bg-rose-500/12 text-rose-700 dark:text-rose-300 border-rose-500/30'
+                      : 'bg-[var(--bg-subtle)] text-[var(--ink-primary)] border-[var(--border-subtle)]'
+                  }`}>
+                    {et.guidance_posture}
+                  </span>
+                </div>
+                <div className="grid grid-cols-3 gap-2 text-xs font-mono-num">
+                  <Pill label="Latest Tone" tip="sec_8k_tone" symbol={data.symbol} onAsk={onAskMetric} value={`${(et.latest_tone_100 ?? 0) > 0 ? '+' : ''}${et.latest_tone_100}`} tone={clsTone(et.latest_tone_100 ?? 0)} />
+                  <Pill label="Prior Quarter" tip="sec_8k_tone" symbol={data.symbol} onAsk={onAskMetric} value={et.prior_tone_100 != null ? `${et.prior_tone_100 > 0 ? '+' : ''}${et.prior_tone_100}` : '—'} />
+                  <Pill label="QoQ Shift" tip="sec_8k_tone" symbol={data.symbol} onAsk={onAskMetric} value={et.qoq_delta != null ? `${et.qoq_delta > 0 ? '+' : ''}${et.qoq_delta}` : '—'} tone={clsTone(et.qoq_delta ?? 0)} />
+                </div>
+                <div className="space-y-1.5 max-h-40 overflow-y-auto pr-1 text-[11px]">
+                  {(et.quotes || []).slice(0, 5).map((q, idx) => (
+                    <div key={idx} className="subtle-surface px-3 py-2 flex items-start justify-between gap-2">
+                      <div className="text-[var(--ink-primary)] line-clamp-2">
+                        <span className="font-mono text-[9px] uppercase text-[var(--accent-gold)] mr-1.5">{q.kind === 'guidance' ? 'Outlook' : 'Exec'}</span>
+                        {q.text}
+                      </div>
+                      <span className={`shrink-0 px-1.5 py-0.5 rounded text-[9px] font-semibold capitalize ${
+                        q.label === 'positive'
+                          ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                          : q.label === 'negative'
+                          ? 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
+                          : 'bg-slate-500/15 text-slate-700 dark:text-slate-300'
+                      }`}>{q.label}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            );
+          })()}
+        </div>
+      )}
+
       {/* Row 2: SEC Form 4 Open-Market Insider Trading + ML Anomalies (surpriver) */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
         <div className="lg:col-span-7 card-surface p-5 sm:p-6 space-y-3">

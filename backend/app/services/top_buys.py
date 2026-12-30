@@ -78,7 +78,7 @@ def _collect_cached_entries() -> list[dict[str, Any]]:
             return []
         with sqlite3.connect(str(db_path), timeout=5) as conn:
             rows = conn.execute(
-                "SELECT key, payload FROM kv_cache WHERE key LIKE 'analysis_v11_%'"
+                "SELECT key, payload FROM kv_cache WHERE key LIKE 'analysis_v12_%'"
             ).fetchall()
         for _, raw in rows:
             try:

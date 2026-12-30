@@ -267,6 +267,8 @@ def test_auth_isolation_and_3_account_schwab_csv():
         init_auth_db()
         init_portfolio_db()
         init_schwab_db()
+        from app.services.alerts import init_alerts_db
+        init_alerts_db()
 
         try:
             anon = TestClient(app)

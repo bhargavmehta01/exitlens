@@ -270,3 +270,170 @@ def delete_schwab_connection(user_id: int, conn_id: int) -> None:
         with get_conn() as conn:
             conn.execute("DELETE FROM schwab_connections WHERE id = ? AND user_id = ?", (conn_id, user_id))
             conn.commit()
+
+
+def _parse_iso_age_sec(iso_str: str | None) -> float:
+    if not iso_str:
+        return 1e9
+    try:
+        dt = datetime.fromisoformat(str(iso_str).replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return (datetime.now(timezone.utc) - dt).total_seconds()
+    except Exception:
+        return 1e9
+
+
+def auto_sync_stale_connections(user_id: int, max_age_sec: int = 900) -> list[dict[str, Any]]:
+    """Automatically sync any active Schwab connection older than max_age_sec."""
+    now = time.time()
+    with _schwab_lock:
+        with get_conn() as conn:
+            rows = conn.execute(
+                "SELECT id, label, last_synced_at, refresh_expires_at FROM schwab_connections WHERE user_id = ? ORDER BY id",
+                (user_id,),
+            ).fetchall()
+    synced: list[dict[str, Any]] = []
+    for r in rows:
+        if float(r["refresh_expires_at"]) <= now:
+            continue
+        if _parse_iso_age_sec(r["last_synced_at"]) < max_age_sec:
+            continue
+        try:
+            res = sync_schwab_connection(user_id, int(r["id"]))
+            synced.append({"id": int(r["id"]), "label": r["label"], **res})
+        except Exception:
+            continue
+    return synced
+
+
+def sync_all_schwab_connections(user_id: int) -> dict[str, Any]:
+    now = time.time()
+    with _schwab_lock:
+        with get_conn() as conn:
+            rows = conn.execute(
+                "SELECT id, label, refresh_expires_at FROM schwab_connections WHERE user_id = ? ORDER BY id",
+                (user_id,),
+            ).fetchall()
+    results = []
+    errors = []
+    for r in rows:
+        if float(r["refresh_expires_at"]) <= now:
+            errors.append({"id": int(r["id"]), "label": r["label"], "error": "7-day session expired — click Reconnect."})
+            continue
+        try:
+            res = sync_schwab_connection(user_id, int(r["id"]))
+            results.append({"id": int(r["id"]), "label": r["label"], **res})
+        except Exception as exc:
+            errors.append({"id": int(r["id"]), "label": r["label"], "error": str(exc)[:140]})
+    return {"synced": results, "errors": errors}
+
+
+def _get_any_active_access_tokens(user_id: int) -> list[tuple[int, str]]:
+    now = time.time()
+    with _schwab_lock:
+        with get_conn() as conn:
+            rows = conn.execute(
+                "SELECT id, encrypted_tokens, refresh_expires_at FROM schwab_connections WHERE user_id = ? ORDER BY id",
+                (user_id,),
+            ).fetchall()
+    out: list[tuple[int, str]] = []
+    for r in rows:
+        if float(r["refresh_expires_at"]) <= now:
+            continue
+        try:
+            toks = json.loads(decrypt_secret(r["encrypted_tokens"]))
+            if now >= float(toks.get("access_expires_at", 0)):
+                toks = _refresh_access_token(int(r["id"]), user_id, toks)
+            acc = toks.get("access_token")
+            if acc:
+                out.append((int(r["id"]), str(acc)))
+        except Exception:
+            continue
+    return out
+
+
+def fetch_schwab_realtime_quotes(user_id: int, symbols: list[str]) -> dict[str, dict[str, Any]]:
+    """Fetch real-time quotes via the authenticated user's own Schwab Market Data token."""
+    clean = [s.upper().strip() for s in symbols if s and s.strip()][:60]
+    if not clean:
+        return {}
+    tokens = _get_any_active_access_tokens(user_id)
+    if not tokens:
+        return {}
+    access = tokens[0][1]
+    try:
+        with httpx.Client(timeout=8.0) as client:
+            resp = client.get(
+                "https://api.schwabapi.com/marketdata/v1/quotes",
+                params={"symbols": ",".join(clean), "fields": "quote"},
+                headers={"Authorization": f"Bearer {access}", "Accept": "application/json"},
+            )
+            if resp.status_code != 200:
+                return {}
+            data = resp.json()
+        out: dict[str, dict[str, Any]] = {}
+        for sym, blob in (data if isinstance(data, dict) else {}).items():
+            q = blob.get("quote") or {}
+            last = q.get("lastPrice") or q.get("mark") or q.get("regularMarketLastPrice")
+            if last is None or float(last) <= 0:
+                continue
+            out[sym.upper()] = {
+                "last": round(float(last), 2),
+                "bid": q.get("bidPrice"),
+                "ask": q.get("askPrice"),
+                "day_change_pct": round(float(q["netPercentChange"]), 2) if q.get("netPercentChange") is not None else None,
+                "volume": q.get("totalVolume"),
+            }
+        return out
+    except Exception:
+        return {}
+
+
+def fetch_schwab_recent_trades(user_id: int, days: int = 35) -> list[dict[str, Any]]:
+    """Fetch recent TRADE transactions across all active Schwab logins for wash-sale detection."""
+    tokens = _get_any_active_access_tokens(user_id)
+    if not tokens:
+        return []
+    from datetime import timedelta
+
+    now = datetime.now(timezone.utc)
+    start_iso = (now - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+    end_iso = (now + timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+    trades: list[dict[str, Any]] = []
+    with httpx.Client(timeout=10.0) as client:
+        for _, access in tokens:
+            headers = {"Authorization": f"Bearer {access}", "Accept": "application/json"}
+            try:
+                rn = client.get("https://api.schwabapi.com/trader/v1/accounts/accountNumbers", headers=headers)
+                if rn.status_code != 200:
+                    continue
+                for acct in rn.json() if isinstance(rn.json(), list) else []:
+                    hval = acct.get("hashValue")
+                    if not hval:
+                        continue
+                    rt = client.get(
+                        f"https://api.schwabapi.com/trader/v1/accounts/{hval}/transactions",
+                        params={"startDate": start_iso, "endDate": end_iso, "types": "TRADE"},
+                        headers=headers,
+                    )
+                    if rt.status_code != 200:
+                        continue
+                    for tx in rt.json() if isinstance(rt.json(), list) else []:
+                        t_date = str(tx.get("tradeDate") or tx.get("time") or "")[:10]
+                        for item in tx.get("transferItems") or []:
+                            inst = item.get("instrument") or {}
+                            if str(inst.get("assetType") or "").upper() in ("EQUITY", "ETF", "COLLECTIVE_INVESTMENT"):
+                                sym = str(inst.get("symbol") or "").upper().strip()
+                                if sym:
+                                    trades.append(
+                                        {
+                                            "symbol": sym,
+                                            "date": t_date,
+                                            "amount": item.get("amount"),
+                                            "account_mask": str(acct.get("accountNumber") or "")[-4:],
+                                        }
+                                    )
+            except Exception:
+                continue
+    return trades

@@ -17,12 +17,15 @@ from app.services.cache import get_cache
 from app.services.liquidity import get_liquidity_bundle
 from app.services.macro import get_macro_bundle
 from app.services.market_data import fetch_peer_pulse, fetch_stock_market_data
+from app.services.direction_30d import compute_30d_direction_probability
 from app.services.ml_predictor import compute_conformal_price_target
+from app.services.options_flow import fetch_options_flow
 from app.services.politicians import fetch_politician_trades
 from app.services.sec_edgar import fetch_sec_financials
 from app.services.wsp_finbert import get_wsp_status, score_texts_active
 
-ANALYSIS_TTL = 1800  # 30 minutes
+ANALYSIS_TTL = 3 * 3600  # 3 hours (fast repeat loads)
+PORTFOLIO_FAST_TTL = 1800  # 30 minutes
 
 
 def _pct(a: float | None, b: float | None) -> float | None:
@@ -2166,28 +2169,36 @@ def _compute_stock_liquidity_sensitivity(
         return {"available": False}
 
 
-def analyze_ticker(symbol: str, force_refresh: bool = False) -> dict[str, Any]:
+def analyze_ticker(symbol: str, force_refresh: bool = False, portfolio_fast: bool = False) -> dict[str, Any]:
     sym = symbol.upper().strip()
     cache = get_cache()
-    ck = f"analysis_v11_{sym}"
+    ck = f"analysis_v12_{sym}"
+    pf_ck = f"pf_fast_v1_{sym}"
     if not force_refresh:
         cached = cache.get(ck)
         if cached:
             return cached
+        if portfolio_fast:
+            fast_cached = cache.get(pf_ck)
+            if fast_cached:
+                return fast_cached
 
     macro = get_macro_bundle(force_refresh=force_refresh)
     market = fetch_stock_market_data(sym)
     sec = fetch_sec_financials(sym, force_refresh=force_refresh)
     info = market["info"]
 
-    peer_pulse = fetch_peer_pulse(
-        sym,
-        info.get("sector"),
-        info.get("industry"),
-        industry_key=info.get("industry_key"),
-        sector_key=info.get("sector_key"),
-        quote_type=info.get("quote_type"),
-    )
+    if portfolio_fast:
+        peer_pulse = {"available": False, "group_label": "Peers", "peers": [], "target": {}}
+    else:
+        peer_pulse = fetch_peer_pulse(
+            sym,
+            info.get("sector"),
+            info.get("industry"),
+            industry_key=info.get("industry_key"),
+            sector_key=info.get("sector_key"),
+            quote_type=info.get("quote_type"),
+        )
     business = _build_quarters_and_business_model(info, sec, market["yf_quarters"], macro.get("monthly", []), peer_pulse)
     all_quarters = business.pop("all_quarters", [])
 
@@ -2195,17 +2206,20 @@ def analyze_ticker(symbol: str, force_refresh: bool = False) -> dict[str, Any]:
     price_series = technicals.pop("price_series", [])
     accounting = _compute_accounting_health(all_quarters, info, technicals.get("price"))
 
-    anomalies = _detect_ml_anomalies(market["prices"])
+    anomalies = {"available": False, "recent_count_30d": 0, "anomalies": []} if portfolio_fast else _detect_ml_anomalies(market["prices"])
     macro_analysis = _compute_macro_analysis(market["prices"], macro, business["rate_cashflow_mechanics"], sym)
     sec_8k_dates = sec.get("earnings_8k_dates", []) if sec else []
     earnings_pb = _compute_earnings_playbook(market["prices"], market["earnings_history"], sec_8k_dates, market["calendar"])
     unclaimed = _compute_unclaimed_revenue(all_quarters)
     insiders = sec.get("insiders", {"available": False, "signal": "neutral", "transactions": []}) if sec else {"available": False, "signal": "neutral", "transactions": []}
-    politicians = fetch_politician_trades(
-        sym,
-        company_name=info.get("shortName") or info.get("longName"),
-        force_refresh=force_refresh,
-    )
+    if portfolio_fast:
+        politicians = {"available": False, "source": "", "signal": "neutral", "summary": "", "transactions": []}
+    else:
+        politicians = fetch_politician_trades(
+            sym,
+            company_name=info.get("shortName") or info.get("longName"),
+            force_refresh=force_refresh,
+        )
 
     shares = info.get("shares_outstanding")
     if not shares and info.get("market_cap") and technicals["price"] > 0:
@@ -2238,82 +2252,175 @@ def analyze_ticker(symbol: str, force_refresh: bool = False) -> dict[str, Any]:
     )
 
     pit_filings = sec.get("point_in_time_filings", []) if sec else []
-    backtest = run_point_in_time_backtest(market["prices"], pit_filings, macro.get("monthly", []))
-    monte_carlo = _compute_monte_carlo_cone(market["prices"], technicals["atr_stops"].get("balanced"))
-    ml_forecast = compute_conformal_price_target(market["prices"], macro.get("monthly", []), analyst_target=info.get("target_mean_price"))
-    news_annotated, news_sentiment = _score_news_sentiment(market.get("news", []))
-    news_sentiment["engine"] = "lexicon_fallback"
+    if portfolio_fast:
+        backtest = {"available": False}
+        monte_carlo = {"available": False}
+        ml_forecast = {"available": False}
+        options_flow = {"available": False}
+        earnings_tone = {"available": False}
+        direction_30d = {"available": False}
+        news_annotated, news_sentiment = _score_news_sentiment(market.get("news", [])[:5])
+        news_sentiment["engine"] = "lexicon_fallback"
+        wsp_neural: dict[str, Any] = {"available": False, "status": "skipped_fast"}
+        liq_raw = get_liquidity_bundle(effr_latest=macro.get("snapshot", {}).get("effr"), force_refresh=False)
+        stock_liq = {"available": False}
+        liquidity_payload = {
+            **{k: v for k, v in liq_raw.items() if k != "monthly_net_liq"},
+            "stock_sensitivity": stock_liq,
+        }
+    else:
+        backtest = run_point_in_time_backtest(market["prices"], pit_filings, macro.get("monthly", []))
+        monte_carlo = _compute_monte_carlo_cone(market["prices"], technicals["atr_stops"].get("balanced"))
+        ml_forecast = compute_conformal_price_target(market["prices"], macro.get("monthly", []), analyst_target=info.get("target_mean_price"))
+        next_ed = (earnings_pb.get("next_earnings") or {}).get("date")
+        hv30 = risk_profile.get("ann_volatility_5y_pct")
+        options_flow = fetch_options_flow(sym, technicals.get("price"), next_earnings_date=next_ed, hv30_pct=hv30, force_refresh=force_refresh)
+        news_annotated, news_sentiment = _score_news_sentiment(market.get("news", []))
+        news_sentiment["engine"] = "lexicon_fallback"
 
-    # Upgrade headline + SEC 10-Q/10-K risk-diff scoring with real FinBERT WSP when ready
-    wsp_neural: dict[str, Any] = {"available": False, "status": get_wsp_status().get("status", "idle")}
-    try:
-        raw_news = list(market.get("news", []))[:8]
-        raw_filing_sents = list((sec.get("filing_diff") or {}).get("new_sentences") or [])[:5] if sec else []
-        batch_texts = [str(n.get("title") or "").strip() for n in raw_news if str(n.get("title") or "").strip()]
-        n_news = len(batch_texts)
-        filing_texts = [str(s).strip() for s in raw_filing_sents if str(s).strip()]
-        batch_texts.extend(filing_texts)
-        if batch_texts:
-            wsp_res = score_texts_active(batch_texts)
-            if wsp_res and wsp_res.get("items"):
-                all_preds = wsp_res["items"]
-                news_preds = all_preds[:n_news]
-                sec_preds = all_preds[n_news:]
-                if news_preds:
-                    pos_c = sum(1 for p in news_preds if p["label"] == "positive")
-                    neg_c = sum(1 for p in news_preds if p["label"] == "negative")
-                    neu_c = sum(1 for p in news_preds if p["label"] == "neutral")
-                    n_agg = round((sum(p["score"] for p in news_preds) / len(news_preds)) * 100.0)
-                    news_label = "Bullish" if n_agg >= 16 else "Bearish" if n_agg <= -16 else "Neutral"
-                    p_idx = 0
-                    upgraded = []
-                    for orig in news_annotated:
-                        if p_idx < len(news_preds) and str(orig.get("title") or "").strip():
-                            pr = news_preds[p_idx]
-                            p_idx += 1
-                            upgraded.append({
-                                **orig,
-                                "sentiment": pr["label"],
-                                "sentiment_score": round(pr["score"], 2),
-                                "p_positive": pr["positive"],
-                                "p_negative": pr["negative"],
-                                "p_neutral": pr["neutral"],
-                                "engine": "finbert_wsp",
-                            })
-                        else:
-                            upgraded.append(orig)
-                    news_annotated = upgraded
-                    news_sentiment = {
-                        "score_100": n_agg,
-                        "label": news_label,
-                        "positive_count": pos_c,
-                        "negative_count": neg_c,
-                        "neutral_count": neu_c,
-                        "engine": "finbert_wsp",
+        # Upgrade headline + SEC 10-Q/10-K risk-diff scoring with real FinBERT WSP when ready
+        wsp_neural = {"available": False, "status": get_wsp_status().get("status", "idle")}
+        try:
+            raw_news = list(market.get("news", []))[:8]
+            raw_filing_sents = list((sec.get("filing_diff") or {}).get("new_sentences") or [])[:5] if sec else []
+            batch_texts = [str(n.get("title") or "").strip() for n in raw_news if str(n.get("title") or "").strip()]
+            n_news = len(batch_texts)
+            filing_texts = [str(s).strip() for s in raw_filing_sents if str(s).strip()]
+            batch_texts.extend(filing_texts)
+            if batch_texts:
+                wsp_res = score_texts_active(batch_texts)
+                if wsp_res and wsp_res.get("items"):
+                    all_preds = wsp_res["items"]
+                    news_preds = all_preds[:n_news]
+                    sec_preds = all_preds[n_news:]
+                    if news_preds:
+                        pos_c = sum(1 for p in news_preds if p["label"] == "positive")
+                        neg_c = sum(1 for p in news_preds if p["label"] == "negative")
+                        neu_c = sum(1 for p in news_preds if p["label"] == "neutral")
+                        n_agg = round((sum(p["score"] for p in news_preds) / len(news_preds)) * 100.0)
+                        news_label = "Bullish" if n_agg >= 16 else "Bearish" if n_agg <= -16 else "Neutral"
+                        p_idx = 0
+                        upgraded = []
+                        for orig in news_annotated:
+                            if p_idx < len(news_preds) and str(orig.get("title") or "").strip():
+                                pr = news_preds[p_idx]
+                                p_idx += 1
+                                upgraded.append({
+                                    **orig,
+                                    "sentiment": pr["label"],
+                                    "sentiment_score": round(pr["score"], 2),
+                                    "p_positive": pr["positive"],
+                                    "p_negative": pr["negative"],
+                                    "p_neutral": pr["neutral"],
+                                    "engine": "finbert_wsp",
+                                })
+                            else:
+                                upgraded.append(orig)
+                        news_annotated = upgraded
+                        news_sentiment = {
+                            "score_100": n_agg,
+                            "label": news_label,
+                            "positive_count": pos_c,
+                            "negative_count": neg_c,
+                            "neutral_count": neu_c,
+                            "engine": "finbert_wsp",
+                            "model_id": wsp_res["model_id"],
+                            "active_patch_name": wsp_res["active_patch_name"],
+                        }
+                    sec_risk_100 = round((sum(p["negative"] for p in sec_preds) / len(sec_preds)) * 100.0) if sec_preds else None
+                    sec_score_100 = round((sum(p["score"] for p in sec_preds) / len(sec_preds)) * 100.0) if sec_preds else None
+                    wsp_neural = {
+                        "available": True,
+                        "status": "ready",
                         "model_id": wsp_res["model_id"],
                         "active_patch_name": wsp_res["active_patch_name"],
+                        "news_score_100": news_sentiment["score_100"],
+                        "filing_risk_100": sec_risk_100,
+                        "filing_score_100": sec_score_100,
+                        "headline_items": news_preds,
+                        "filing_items": sec_preds,
                     }
-                sec_risk_100 = round((sum(p["negative"] for p in sec_preds) / len(sec_preds)) * 100.0) if sec_preds else None
-                sec_score_100 = round((sum(p["score"] for p in sec_preds) / len(sec_preds)) * 100.0) if sec_preds else None
-                wsp_neural = {
+        except Exception:
+            pass
+
+        # Score SEC 8-K Item 2.02 Earnings Press Release quotes & guidance (FinBERT WSP or lexicon fallback)
+        earnings_tone = {"available": False}
+        e8k = (sec.get("earnings_8k_releases") or {}) if sec else {}
+        if e8k.get("available"):
+            lq = [(s, "quote") for s in (e8k.get("latest_quotes") or [])]
+            lg = [(s, "guidance") for s in (e8k.get("latest_guidance") or [])]
+            pq = [s for s in (e8k.get("prior_quotes") or []) + (e8k.get("prior_guidance") or [])][:6]
+            cur_items = lq + lg
+            if cur_items:
+                texts_8k = [t for t, _ in cur_items] + pq
+                scored_8k = score_texts_active(texts_8k)
+                engine_8k = "finbert_wsp" if (scored_8k and scored_8k.get("items")) else "lexicon_fallback"
+                if scored_8k and scored_8k.get("items"):
+                    cur_preds = scored_8k["items"][:len(cur_items)]
+                    pri_preds = scored_8k["items"][len(cur_items):]
+                else:
+                    lex_list, _ = _score_news_sentiment([{"title": t} for t in texts_8k])
+                    cur_preds = [
+                        {"text": x["title"], "label": x["sentiment"], "positive": max(0.0, x["sentiment_score"]), "negative": max(0.0, -x["sentiment_score"]), "neutral": 0.5, "score": x["sentiment_score"]}
+                        for x in lex_list[:len(cur_items)]
+                    ]
+                    pri_preds = [
+                        {"score": x["sentiment_score"]} for x in lex_list[len(cur_items):]
+                    ]
+                latest_tone_100 = round((sum(p["score"] for p in cur_preds) / len(cur_preds)) * 100.0)
+                prior_tone_100 = round((sum(p["score"] for p in pri_preds) / len(pri_preds)) * 100.0) if pri_preds else None
+                qoq_delta = (latest_tone_100 - prior_tone_100) if prior_tone_100 is not None else None
+                if latest_tone_100 >= 25:
+                    posture = "Raised / Upbeat"
+                elif latest_tone_100 >= 0:
+                    posture = "Reaffirmed / Steady"
+                elif latest_tone_100 >= -20:
+                    posture = "Cautious / Hedging"
+                else:
+                    posture = "Defensive / Cut"
+                earnings_tone = {
                     "available": True,
-                    "status": "ready",
-                    "model_id": wsp_res["model_id"],
-                    "active_patch_name": wsp_res["active_patch_name"],
-                    "news_score_100": news_sentiment["score_100"],
-                    "filing_risk_100": sec_risk_100,
-                    "filing_score_100": sec_score_100,
-                    "headline_items": news_preds,
-                    "filing_items": sec_preds,
+                    "latest_date": e8k.get("latest_date"),
+                    "latest_url": e8k.get("latest_url"),
+                    "prior_date": e8k.get("prior_date"),
+                    "engine": engine_8k,
+                    "latest_tone_100": latest_tone_100,
+                    "prior_tone_100": prior_tone_100,
+                    "qoq_delta": qoq_delta,
+                    "guidance_posture": posture,
+                    "quotes": [
+                        {
+                            "text": p["text"],
+                            "label": p["label"],
+                            "positive": round(float(p["positive"]), 3),
+                            "negative": round(float(p["negative"]), 3),
+                            "kind": kind,
+                        }
+                        for p, (_, kind) in zip(cur_preds, cur_items)
+                    ],
                 }
-    except Exception:
-        pass
-    liq_raw = get_liquidity_bundle(effr_latest=macro.get("snapshot", {}).get("effr"), force_refresh=force_refresh)
-    stock_liq = _compute_stock_liquidity_sensitivity(market["prices"], liq_raw.get("monthly_net_liq", {}), sym)
-    liquidity_payload = {
-        **{k: v for k, v in liq_raw.items() if k != "monthly_net_liq"},
-        "stock_sensitivity": stock_liq,
-    }
+
+        liq_raw = get_liquidity_bundle(effr_latest=macro.get("snapshot", {}).get("effr"), force_refresh=force_refresh)
+        stock_liq = _compute_stock_liquidity_sensitivity(market["prices"], liq_raw.get("monthly_net_liq", {}), sym)
+        liquidity_payload = {
+            **{k: v for k, v in liq_raw.items() if k != "monthly_net_liq"},
+            "stock_sensitivity": stock_liq,
+        }
+
+        direction_30d = compute_30d_direction_probability(
+            prices=market["prices"],
+            macro_monthly=macro.get("monthly", []),
+            spx_daily=macro.get("series", {}).get("spx", []),
+            liquidity_weekly=liq_raw.get("weekly_series", []),
+            pit_filings=pit_filings,
+            live_context={
+                "options_skew_25d_pct": options_flow.get("skew_25d_pct") if options_flow.get("available") else None,
+                "earnings_tone_100": earnings_tone.get("latest_tone_100") if earnings_tone.get("available") else None,
+                "news_score_100": news_sentiment.get("score_100"),
+                "insider_signal": insiders.get("signal"),
+            },
+            use_tabpfn=True,
+        )
 
     forward_eps = None
     if info.get("forward_pe") and info["forward_pe"] > 0:
@@ -2403,6 +2510,9 @@ def analyze_ticker(symbol: str, force_refresh: bool = False) -> dict[str, Any]:
             "backtest": backtest,
             "monte_carlo": monte_carlo,
             "ml_forecast": ml_forecast,
+            "direction_30d": direction_30d,
+            "options_flow": options_flow,
+            "earnings_tone": earnings_tone,
             "price_chart": {
                 "prices": price_series,
                 "milestones": macro.get("milestones", []),
@@ -2430,5 +2540,8 @@ def analyze_ticker(symbol: str, force_refresh: bool = False) -> dict[str, Any]:
         }
     )
 
-    cache.set(ck, payload, ANALYSIS_TTL)
+    if portfolio_fast:
+        cache.set(pf_ck, payload, PORTFOLIO_FAST_TTL)
+    else:
+        cache.set(ck, payload, ANALYSIS_TTL)
     return payload

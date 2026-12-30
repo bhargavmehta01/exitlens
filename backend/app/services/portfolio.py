@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import csv
+import hashlib
 import io
 import logging
 import math
@@ -17,11 +18,24 @@ import yfinance as yf
 from scipy.optimize import minimize
 
 from app.models import sanitize_json
+from app.services.alerts import compute_tax_wash_sale_guard, evaluate_user_alerts, get_alert_settings
 from app.services.auth import get_conn
+from app.services.cache import get_cache
+from app.services.factors import compute_portfolio_factors
 from app.services.liquidity import get_liquidity_bundle
 
 logger = logging.getLogger(__name__)
 _pf_lock = threading.Lock()
+PORTFOLIO_DASH_TTL = 600  # 10 minutes
+PORTFOLIO_OPT_TTL = 4 * 3600  # 4 hours
+
+
+def invalidate_portfolio_cache(user_id: int) -> None:
+    try:
+        cache = get_cache()
+        cache.delete(f"pf_dash_v2_{user_id}")
+    except Exception:
+        pass
 
 
 def init_portfolio_db() -> None:
@@ -481,15 +495,15 @@ def _resolve_holding_sector(sym: str, res: dict[str, Any] | None) -> str:
     return "Other"
 
 
-def _optimize_portfolio(symbols: list[str], weights_cur: np.ndarray) -> dict[str, Any]:
+def _optimize_portfolio(symbols: list[str], weights_cur: np.ndarray) -> tuple[dict[str, Any], pd.DataFrame | None]:
     """PyPortfolioOpt-style correlation matrix, portfolio volatility/Sharpe & SLSQP max-Sharpe weights."""
     if len(symbols) < 2:
-        return {"available": False}
+        return {"available": False}, None
     try:
         top_syms = symbols[:60]
         data = yf.download(top_syms, period="1y", interval="1d", auto_adjust=True, progress=False)
         if data is None or data.empty:
-            return {"available": False}
+            return {"available": False}, None
         closes = data["Close"] if isinstance(data.columns, pd.MultiIndex) else data[["Close"]]
         if not isinstance(data.columns, pd.MultiIndex) and len(top_syms) == 1:
             closes.columns = top_syms
@@ -499,10 +513,10 @@ def _optimize_portfolio(symbols: list[str], weights_cur: np.ndarray) -> dict[str
             if s in raw_rets.columns and int(raw_rets[s].notna().sum()) >= 10 and float(raw_rets[s].std() or 0.0) > 0
         ]
         if len(valid_cols) < 2:
-            return {"available": False}
+            return {"available": False}, closes
         rets = raw_rets[valid_cols].dropna(how="all").fillna(0.0)
         if len(rets) < 20:
-            return {"available": False}
+            return {"available": False}, closes
 
         w = np.array([weights_cur[symbols.index(s)] for s in valid_cols], dtype=float)
         w = w / max(w.sum(), 1e-9)
@@ -568,12 +582,36 @@ def _optimize_portfolio(symbols: list[str], weights_cur: np.ndarray) -> dict[str
             "total_holdings": len(symbols),
             "excluded_symbols": [s for s in top_syms if s not in valid_cols],
             "allocation": sorted(allocation, key=lambda x: x["current_pct"], reverse=True),
-        }
+        }, closes
     except Exception:
-        return {"available": False}
+        return {"available": False}, None
 
 
-def get_portfolio_dashboard(user_id: int, analyze_fn: Any) -> dict[str, Any]:
+def get_portfolio_dashboard(user_id: int, analyze_fn: Any, force_refresh: bool = False) -> dict[str, Any]:
+    from app.services.schwab import (
+        auto_sync_stale_connections,
+        fetch_schwab_realtime_quotes,
+        fetch_schwab_recent_trades,
+        get_schwab_status,
+    )
+
+    cache = get_cache()
+    dash_key = f"pf_dash_v2_{user_id}"
+
+    # Auto-sync any active Schwab login older than 15 minutes so new trades appear automatically
+    auto_synced = []
+    if force_refresh:
+        auto_synced = auto_sync_stale_connections(user_id, max_age_sec=60)
+    else:
+        auto_synced = auto_sync_stale_connections(user_id, max_age_sec=900)
+    if auto_synced:
+        invalidate_portfolio_cache(user_id)
+
+    if not force_refresh and not auto_synced:
+        cached_dash = cache.get(dash_key)
+        if cached_dash:
+            return cached_dash
+
     with _pf_lock:
         with get_conn() as conn:
             accts = [
@@ -651,21 +689,28 @@ def get_portfolio_dashboard(user_id: int, analyze_fn: Any) -> dict[str, Any]:
     def _enrich(s: str) -> tuple[str, dict[str, Any] | None]:
         for attempt in range(2):
             try:
-                return s, analyze_fn(s)
+                try:
+                    return s, analyze_fn(s, portfolio_fast=True)
+                except TypeError:
+                    return s, analyze_fn(s)
             except Exception as exc:
                 if attempt == 0:
-                    time.sleep(0.6)
+                    time.sleep(0.4)
                     continue
                 logger.warning("Portfolio enrichment failed for %s: %s", s, exc)
                 return s, None
         return s, None
 
-    with ThreadPoolExecutor(max_workers=4) as pool:
+    with ThreadPoolExecutor(max_workers=6) as pool:
         futs = [pool.submit(_enrich, s) for s in unique_syms]
         for fut in as_completed(futs):
             s, res = fut.result()
             if res:
                 enriched_map[s] = res
+
+    # Real-time quote overlay via user's own Schwab Market Data token (zero public leak)
+    rt_quotes = fetch_schwab_realtime_quotes(user_id, list(agg.keys()))
+    quote_source = "schwab_realtime" if rt_quotes else "yahoo"
 
     holdings = []
     sector_totals: dict[str, float] = {}
@@ -677,7 +722,9 @@ def get_portfolio_dashboard(user_id: int, analyze_fn: Any) -> dict[str, Any]:
         res = enriched_map.get(sym)
         qty = info["shares"]
         avg_cost = (info["cost_sum"] / info["cost_qty"]) if info["cost_qty"] > 0 else None
-        price = res["quote"]["price"] if res else (info["stored_mv"] / qty if qty > 0 else 0.0)
+        rt = rt_quotes.get(sym)
+        price = rt["last"] if rt else (res["quote"]["price"] if res else (info["stored_mv"] / qty if qty > 0 else 0.0))
+        day_chg = rt.get("day_change_pct") if rt else (res["quote"].get("day_change_pct") if res else None)
         mv = qty * price if price else info["stored_mv"]
         cost_tot = qty * avg_cost if avg_cost is not None else 0.0
         pl = (mv - cost_tot) if avg_cost is not None else None
@@ -699,6 +746,8 @@ def get_portfolio_dashboard(user_id: int, analyze_fn: Any) -> dict[str, Any]:
                 "shares": round(qty, 4),
                 "avg_cost": round(avg_cost, 2) if avg_cost is not None else None,
                 "price": round(price, 2) if price else None,
+                "day_change_pct": day_chg,
+                "quote_source": "schwab_realtime" if rt else "yahoo",
                 "market_value": round(mv, 2),
                 "unrealized_pl": round(pl, 2) if pl is not None else None,
                 "unrealized_pl_pct": round(pl_pct, 1) if pl_pct is not None else None,
@@ -729,7 +778,29 @@ def get_portfolio_dashboard(user_id: int, analyze_fn: Any) -> dict[str, Any]:
 
     opt_syms = [h["symbol"] for h in holdings if h["market_value"] > 0]
     opt_w = np.array([h["market_value"] / max(equity_val, 1.0) for h in holdings if h["market_value"] > 0], dtype=float)
-    optimizer = _optimize_portfolio(opt_syms, opt_w)
+    opt_sig = hashlib.sha1(",".join(f"{s}:{w:.3f}" for s, w in zip(opt_syms, opt_w)).encode()).hexdigest()[:12]
+    opt_ck = f"pf_opt_v2_{opt_sig}"
+    cached_opt = None if force_refresh else cache.get(opt_ck)
+    if cached_opt and cached_opt.get("optimizer") and cached_opt.get("factors"):
+        optimizer = cached_opt["optimizer"]
+        factors = cached_opt["factors"]
+    else:
+        optimizer, closes_df = _optimize_portfolio(opt_syms, opt_w)
+        factors = compute_portfolio_factors(opt_syms, opt_w, closes_df=closes_df)
+        cache.set(opt_ck, sanitize_json({"optimizer": optimizer, "factors": factors}), PORTFOLIO_OPT_TTL)
+
+    alert_cfg = get_alert_settings(user_id)
+    schwab_conns = get_schwab_status(user_id).get("connections", [])
+    recent_trades = fetch_schwab_recent_trades(user_id, days=35)
+    tax_guard = compute_tax_wash_sale_guard(
+        user_id=user_id,
+        accounts=accts,
+        raw_positions=pos_rows,
+        holdings=holdings,
+        tax_rate_pct=float(alert_cfg.get("tax_rate_pct", 24.0)),
+        recent_trades=recent_trades,
+    )
+    alerts = evaluate_user_alerts(user_id, holdings, schwab_conns, settings=alert_cfg)
 
     liquidity_regime: dict[str, Any] | None = None
     try:
@@ -748,11 +819,14 @@ def get_portfolio_dashboard(user_id: int, analyze_fn: Any) -> dict[str, Any]:
     except Exception as exc:
         logger.warning("Portfolio liquidity summary failed: %s", exc)
 
-    return sanitize_json(
+    payload = sanitize_json(
         {
             "accounts": accts,
             "holdings": holdings,
             "raw_positions": pos_rows,
+            "quote_source": quote_source,
+            "realtime_quote_count": len(rt_quotes),
+            "auto_synced_count": len(auto_synced),
             "summary": {
                 "total_value": round(total_val, 2),
                 "equity_value": round(equity_val, 2),
@@ -767,9 +841,15 @@ def get_portfolio_dashboard(user_id: int, analyze_fn: Any) -> dict[str, Any]:
             },
             "sector_weights": sector_weights,
             "optimizer": optimizer,
+            "factors": factors,
+            "tax_guard": tax_guard,
+            "alerts": alerts,
             "liquidity_regime": liquidity_regime,
+            "generated_at": datetime.now(timezone.utc).isoformat(),
         }
     )
+    cache.set(dash_key, payload, PORTFOLIO_DASH_TTL)
+    return payload
 
 
 _WATCHLIST_SYMBOL_RE = re.compile(r"^[A-Z0-9.\-]{1,12}$")

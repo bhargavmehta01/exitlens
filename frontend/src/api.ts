@@ -1,4 +1,4 @@
-import type { AnalysisResponse, AuthUser, CompareItem, PortfolioDashboard, RecentCongressResponse, SchwabStatus, SearchResult, TopBuysResponse, TrendingResponse, WspRecipe, WspRunResponse, WspStatusResponse } from './types';
+import type { AlertSettings, AnalysisResponse, AuthUser, CompareItem, PortfolioDashboard, RecentCongressResponse, SchwabStatus, SearchResult, TopBuysResponse, TrendingResponse, UserAlertItem, WspRecipe, WspRunResponse, WspStatusResponse } from './types';
 
 export async function searchStocks(query: string): Promise<SearchResult[]> {
   const q = query.trim();
@@ -129,8 +129,8 @@ export async function logoutUser(): Promise<void> {
 }
 
 // --- Private Portfolio & Schwab ---
-export async function fetchPortfolio(): Promise<PortfolioDashboard> {
-  const res = await fetch('/api/portfolio', { credentials: 'include' });
+export async function fetchPortfolio(refresh = false): Promise<PortfolioDashboard> {
+  const res = await fetch(`/api/portfolio?refresh=${refresh ? 1 : 0}`, { credentials: 'include' });
   if (!res.ok) throw new Error('Failed to load portfolio');
   return res.json();
 }
@@ -201,6 +201,49 @@ export async function runWspFinbert(payload: Partial<WspRecipe> & { symbol?: str
   });
   const d = await res.json();
   if (!res.ok) throw new Error(d.detail || 'FinBERT WSP run failed');
+  return d;
+}
+
+export async function syncAllSchwab(): Promise<{ synced: unknown[]; errors: { label: string; error: string }[] }> {
+  const res = await fetch('/api/schwab/sync-all', { method: 'POST', credentials: 'include' });
+  const d = await res.json();
+  if (!res.ok) throw new Error(d.detail || 'Schwab sync-all failed');
+  return d;
+}
+
+export async function fetchAlerts(): Promise<{ alerts: UserAlertItem[]; settings: AlertSettings }> {
+  const res = await fetch('/api/alerts', { credentials: 'include' });
+  if (!res.ok) throw new Error('Failed to load alerts');
+  return res.json();
+}
+
+export async function fetchAlertSettings(): Promise<AlertSettings> {
+  const res = await fetch('/api/alerts/settings', { credentials: 'include' });
+  if (!res.ok) throw new Error('Failed to load alert settings');
+  return res.json();
+}
+
+export async function saveAlertSettings(settings: AlertSettings): Promise<AlertSettings> {
+  const res = await fetch('/api/alerts/settings', {
+    method: 'POST',
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(settings),
+  });
+  const d = await res.json();
+  if (!res.ok) throw new Error(d.detail || 'Failed to save alert settings');
+  return d;
+}
+
+export async function sendTestWebhook(settings: AlertSettings): Promise<{ ok: boolean }> {
+  const res = await fetch('/api/alerts/test-webhook', {
+    method: 'POST',
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(settings),
+  });
+  const d = await res.json();
+  if (!res.ok) throw new Error(d.detail || 'Test webhook failed');
   return d;
 }
 

@@ -229,6 +229,13 @@ export interface PortfolioDashboard {
     excluded_symbols?: string[];
     allocation?: { symbol: string; current_pct: number; optimal_pct: number; delta_pct: number }[];
   };
+  quote_source?: 'schwab_realtime' | 'yahoo' | string;
+  realtime_quote_count?: number;
+  auto_synced_count?: number;
+  factors?: PortfolioFactorsData;
+  tax_guard?: TaxWashSaleGuardData;
+  alerts?: UserAlertItem[];
+  generated_at?: string;
   liquidity_regime?: {
     score_100: number;
     cycle_phase: string;
@@ -560,6 +567,9 @@ export interface AnalysisResponse {
   };
   monte_carlo?: MonteCarloCone;
   ml_forecast?: MlConformalForecast;
+  direction_30d?: Direction30dData;
+  options_flow?: OptionsFlowData;
+  earnings_tone?: EarningsToneData;
   wsp_neural?: WspNeuralSummary;
   price_chart: {
     prices: { date: string; close: number; volume: number; sma50: number | null; sma200: number | null; atr_stop: number | null }[];
@@ -1072,4 +1082,158 @@ export interface WspNeuralSummary {
   filing_score_100?: number | null;
   headline_items?: (WspPredProbs & { text: string })[];
   filing_items?: (WspPredProbs & { text: string })[];
+}
+
+export interface OptionsFlowData {
+  available: boolean;
+  reason?: string;
+  source?: string;
+  updated_at?: string;
+  expiration?: string;
+  dte?: number;
+  is_earnings_expiration?: boolean;
+  atm_strike?: number;
+  atm_straddle?: number;
+  implied_move_pct?: number;
+  implied_move_85_pct?: number;
+  expected_low?: number;
+  expected_high?: number;
+  atm_iv_pct?: number | null;
+  hv30_pct?: number | null;
+  iv_hv_ratio?: number | null;
+  iv_regime?: string;
+  put_call_oi_ratio?: number | null;
+  put_call_vol_ratio?: number | null;
+  total_call_oi?: number;
+  total_put_oi?: number;
+  skew_25d_pct?: number | null;
+  max_pain_strike?: number | null;
+  signal_summary?: string;
+}
+
+export interface EarningsToneData {
+  available: boolean;
+  latest_date?: string;
+  latest_url?: string;
+  prior_date?: string | null;
+  engine?: string;
+  latest_tone_100?: number;
+  prior_tone_100?: number | null;
+  qoq_delta?: number | null;
+  guidance_posture?: string;
+  quotes?: {
+    text: string;
+    label: 'positive' | 'negative' | 'neutral';
+    positive: number;
+    negative: number;
+    kind: 'quote' | 'guidance';
+  }[];
+}
+
+export interface Direction30dData {
+  available: boolean;
+  reason?: string;
+  horizon_days?: number;
+  horizon_trading_days?: number;
+  engine_used?: string;
+  tabpfn_active?: boolean;
+  tabpfn_note?: string;
+  base_prob_up_30d_pct?: number;
+  catalyst_delta_pct?: number;
+  prob_up_30d_pct?: number;
+  prob_down_30d_pct?: number;
+  prob_low_pct?: number;
+  prob_high_pct?: number;
+  historical_base_rate_pct?: number;
+  conviction_tier?: string;
+  brier_score?: number;
+  brier_naive?: number;
+  brier_skill_pct?: number;
+  roc_auc?: number;
+  oos_accuracy_pct?: number;
+  high_conf_accuracy_pct?: number | null;
+  high_conf_samples?: number;
+  train_samples?: number;
+  cal_samples?: number;
+  feature_count?: number;
+  top_drivers?: { feature: string; impact_pct: number; direction: 'bullish' | 'bearish' }[];
+  catalyst_notes?: string[];
+  model_breakdown?: {
+    tabpfn_pct: number | null;
+    logreg_pct: number;
+    histgb_pct: number;
+    extratrees_pct: number;
+  };
+  caveat?: string;
+}
+
+export interface PortfolioFactorRow {
+  key: string;
+  name: string;
+  beta: number;
+  t_stat: number;
+  p_value: number;
+  significant: boolean;
+  interpretation: string;
+}
+
+export interface PortfolioFactorsData {
+  available: boolean;
+  reason?: string;
+  data_source?: string;
+  n_days?: number;
+  date_range?: string;
+  ann_alpha_pct?: number;
+  alpha_t_stat?: number;
+  r_squared?: number;
+  factors?: PortfolioFactorRow[];
+  gold_beta?: number | null;
+  gold_corr?: number | null;
+  crowding_warnings?: string[];
+}
+
+export interface TaxWashSaleGuardData {
+  tax_rate_pct: number;
+  total_harvestable_loss: number;
+  est_total_tax_offset: number;
+  harvest_candidates: {
+    symbol: string;
+    name: string;
+    account_name: string;
+    owner_label: string;
+    unrealized_loss: number;
+    est_tax_offset: number;
+    sell_score?: number | null;
+    wash_sale_risk: boolean;
+    wash_note: string;
+  }[];
+  wash_sale_hazards: {
+    symbol: string;
+    severity: 'high' | 'medium';
+    accounts: string[];
+    recent_trade_30d: boolean;
+    reason: string;
+  }[];
+  recent_trades_count: number;
+  note: string;
+}
+
+export interface UserAlertItem {
+  key: string;
+  severity: 'high' | 'medium' | 'info';
+  category: string;
+  symbol?: string | null;
+  title: string;
+  detail: string;
+}
+
+export interface AlertSettings {
+  sell_threshold: number;
+  buy_threshold: number;
+  earnings_days: number;
+  schwab_reauth_days: number;
+  tax_rate_pct: number;
+  webhook_url: string;
+  enabled: boolean;
+  updated_at?: string | null;
 }
